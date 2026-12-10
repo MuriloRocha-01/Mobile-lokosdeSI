@@ -1,4 +1,4 @@
-"""Rota de uso único: trazer os dados reais (banco + notas + projetos) de um PC para este servidor,
+"""Rota de uso único: trazer os dados reais (banco + notas + projetos) de um PC para este servidor (os arquivos vão para o armazenamento em nuvem; o banco só é trocado no modo SQLite — com Postgres, importe o banco por fora),
 na primeira vez que ele sobe hospedado (Railway ou parecido).
 
 Só existe se a variável MIGRATION_TOKEN estiver configurada — sem ela, a rota nem é registrada (ver
@@ -14,14 +14,15 @@ from pathlib import Path
 
 from fastapi import APIRouter, File, Header, HTTPException, UploadFile
 
-from ..config import DATABASE_FILE, MIGRATION_TOKEN, NOTES_ROOT, PROJECTS_ROOT
+from ..blobs import get_store
+from ..config import DATABASE_FILE, MIGRATION_TOKEN
 from ..database import IS_SQLITE, engine
 
 router = APIRouter(prefix="/migrate", tags=["migração"])
 
 # Só estas duas pastas + o banco: Arquivos e Cofre foram removidos, então Convidados/<id>/Nuvem e
 # /Cofre (se existirem, de antes) não têm mais nada que os leia — não valem a pena migrar.
-_FOLDERS = {"Notas": NOTES_ROOT, "Projetos": PROJECTS_ROOT}
+_FOLDERS = {"Notas": "notes", "Projetos": "projects"}  # pasta no .zip -> prefixo no armazenamento em nuvem
 
 
 def _safe_extract(zf: zipfile.ZipFile, dest: Path) -> None:
@@ -39,8 +40,6 @@ async def restore(file: UploadFile = File(...), x_migration_token: str = Header(
     """Recebe um .zip (ver scripts/pack_migration.py) com database.db, Notas/ e Projetos/, e troca
     o que este servidor tem por isso. Sobrescreve de vez: pensado para rodar uma única vez, em um
     servidor recém-criado (sem dado nenhum de valor ainda)."""
-    if not IS_SQLITE:
-        raise HTTPException(501, "Migração por arquivo só existe no modo SQLite.")
     if not MIGRATION_TOKEN:
         raise HTTPException(503, "MIGRATION_TOKEN não configurado neste servidor.")
     if x_migration_token != MIGRATION_TOKEN:
@@ -57,23 +56,23 @@ async def restore(file: UploadFile = File(...), x_migration_token: str = Header(
             raise HTTPException(400, "O arquivo enviado não é um .zip válido.") from None
         content = tmp / "content"
 
-        # Fecha as ligações abertas com o banco ATUAL antes de trocar o arquivo por baixo delas.
-        engine.dispose()
-
         moved = []
         src_db = content / "database.db"
-        if src_db.exists():
+        if src_db.exists() and IS_SQLITE:
+            # Fecha as ligações abertas com o banco ATUAL antes de trocar o arquivo por baixo delas.
+            engine.dispose()
             DATABASE_FILE.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_db, DATABASE_FILE)
             moved.append("database.db")
 
-        for name, root in _FOLDERS.items():
+        store = get_store()
+        for name, prefix in _FOLDERS.items():
             src = content / name
             if not src.exists():
                 continue
-            if root.exists():
-                shutil.rmtree(root)
-            shutil.copytree(src, root)
+            for path in sorted(p for p in src.rglob("*") if p.is_file()):
+                key = f"{prefix}/{path.relative_to(src).as_posix()}"
+                store.put(key, path.read_bytes(), "application/octet-stream")
             moved.append(name)
 
     return {"status": "ok", "moved": moved}

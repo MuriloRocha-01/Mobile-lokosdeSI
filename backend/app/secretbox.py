@@ -1,6 +1,6 @@
 """Criptografia de segredos guardados no banco (Fernet: AES-128-CBC + HMAC-SHA256).
 
-A chave é gerada ao acaso na primeira vez e fica em SECRETS_KEY_FILE, no computador (não no HD).
+A chave é gerada ao acaso na primeira vez e fica em SECRETS_KEY_FILE, no computador (ou na variável SECRETS_KEY, em servidor hospedado).
 """
 
 import os

@@ -1,23 +1,23 @@
-"""Anexos das notas: fotos (PNG, JPEG, GIF, WebP) e PDFs, guardados no HD em NOTES_ROOT\\<id da nota>\\."""
+"""Anexos das notas: fotos (PNG, JPEG, GIF, WebP) e PDFs, guardados no armazenamento em nuvem (notes/<id da nota>/)."""
 
 import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
-import aiofiles
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import quota
 from ..auth import get_current_user
-from ..config import NOTES_ROOT
+from ..blobs import BlobError, get_store
 from ..database import get_db
 from ..models import Attachment, User
 from ..schemas import AttachmentOut
-from ..storage import resolve_under
+from ..storage import note_key, read_upload
 from .notes_routes import _get_owned
 
 router = APIRouter(prefix="/notes/{note_id}/attachments", tags=["anexos"])
@@ -100,7 +100,7 @@ async def upload_attachment(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> AttachmentOut:
-    """Recebe uma foto ou um PDF, grava no HD e devolve o que o editor precisa para mostrá-lo na nota."""
+    """Recebe uma foto ou um PDF, grava na nuvem e devolve o que o editor precisa para mostrá-lo na nota."""
     note = _get_owned(db, user, note_id)
     total = db.scalar(select(func.count()).select_from(Attachment).where(Attachment.note_id == note_id)) or 0
     if total >= MAX_ATTACHMENTS_PER_NOTE:
@@ -113,29 +113,14 @@ async def upload_attachment(
     kind, content_type, extension = detected
     limit = MAX_PDF_BYTES if kind == "pdf" else MAX_IMAGE_BYTES
 
-    folder = resolve_under(NOTES_ROOT, str(note_id))
-    folder.mkdir(parents=True, exist_ok=True)
     stored_name = f"{uuid.uuid4().hex}{extension}"
-    destination = folder / stored_name
-
-    size = 0
-    completed = False
-    budget = quota.remaining(user)
+    key = note_key(f"{note_id}/{stored_name}")
+    data = await read_upload(file, head, limit, f"O arquivo passa de {limit // (1024 * 1024)} MB.", quota.remaining(user))
+    size = len(data)
     try:
-        async with aiofiles.open(destination, "xb") as out:
-            chunk = head
-            while chunk:
-                size += len(chunk)
-                if size > limit:
-                    raise HTTPException(status_code=413, detail=f"O arquivo passa de {limit // (1024 * 1024)} MB.")
-                if budget is not None and size > budget:
-                    raise HTTPException(status_code=413, detail="Isso não cabe no seu espaço restante neste servidor.")
-                await out.write(chunk)
-                chunk = await file.read(CHUNK_SIZE)
-        completed = True
-    finally:
-        if not completed:  # envio interrompido, grande demais ou disco cheio: não deixa arquivo pela metade
-            destination.unlink(missing_ok=True)
+        await run_in_threadpool(get_store().put, key, data, content_type)
+    except BlobError:
+        raise HTTPException(status_code=503, detail="O armazenamento de arquivos está indisponível. Tente de novo.") from None
 
     attachment = Attachment(
         note_id=note_id,
@@ -152,32 +137,40 @@ async def upload_attachment(
         db.commit()
     except Exception:
         db.rollback()
-        destination.unlink(missing_ok=True)
+        get_store().delete(key)
         raise
     quota.add(user, size)
     return _out(attachment)
 
 
 @router.get("/{attachment_id}/file")
-def attachment_file(note_id: int, attachment_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> FileResponse:
+def attachment_file(note_id: int, attachment_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Response:
     """O arquivo. Exige o token de login (o app o busca com fetch e o mostra a partir da memória)."""
     attachment = _owned_attachment(db, user, note_id, attachment_id)
-    path = resolve_under(NOTES_ROOT, attachment.file_path)
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="O arquivo deste anexo não está mais no HD.")
-    return FileResponse(
-        path,
+    try:
+        data = get_store().get(note_key(attachment.file_path))
+    except BlobError:
+        raise HTTPException(status_code=503, detail="O armazenamento de arquivos está indisponível. Tente de novo.") from None
+    if data is None:
+        raise HTTPException(status_code=404, detail="O arquivo deste anexo não está mais no armazenamento.")
+    return Response(
+        content=data,
         media_type=attachment.content_type,
-        filename=attachment.file_name,
-        content_disposition_type="inline",
-        headers={"Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff"},
+        headers={
+            "Content-Disposition": f"inline; filename*=UTF-8''{quote(attachment.file_name)}",
+            "Cache-Control": "private, no-cache",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
 @router.delete("/{attachment_id}", status_code=204)
 def delete_attachment(note_id: int, attachment_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Response:
     attachment = _owned_attachment(db, user, note_id, attachment_id)
-    resolve_under(NOTES_ROOT, attachment.file_path).unlink(missing_ok=True)
+    try:
+        get_store().delete(note_key(attachment.file_path))
+    except BlobError:
+        pass
     db.delete(attachment)
     db.commit()
     quota.forget(user.id)

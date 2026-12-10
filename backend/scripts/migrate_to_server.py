@@ -1,11 +1,14 @@
-"""Empacota os dados reais deste PC (banco + Notas + Projetos) e manda para o servidor novo.
+"""Empacota dados antigos (banco + Notas + Projetos) de uma pasta e manda para o servidor novo.
+
+--source é a pasta com os dados antigos (Dados/database.db, Notas/ e Projetos/), por exemplo uma cópia
+do que ficava no HD. O script só LÊ essa pasta; o servidor novo guarda os arquivos na nuvem.
 
 Uso (dentro de backend\\, com o .venv ativado):
-    python scripts\\migrate_to_server.py --url https://SEU-PROJETO.up.railway.app --token SEU_MIGRATION_TOKEN
+    python scripts\\migrate_to_server.py --source D:/copia-dos-dados --url https://SEU-PROJETO.up.railway.app --token SEU_MIGRATION_TOKEN
 
 Sem --url/--token, só empacota em migration.zip (na pasta atual) para você conferir ou mandar na mão.
 
-Isso SUBSTITUI o banco de dados do servidor de destino inteiro — pensado para rodar uma vez, logo
+Com o servidor em SQLite isso SUBSTITUI o banco inteiro (com Postgres só os arquivos sobem para a nuvem) — pensado para rodar uma vez, logo
 depois de criar o servidor (ver MIGRATION_TOKEN em backend/app/config.py e migrate_routes.py).
 """
 
@@ -14,12 +17,10 @@ import sys
 import zipfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from app.config import DATABASE_FILE, NOTES_ROOT, PROJECTS_ROOT  # noqa: E402
-
-
-def pack(zip_path: Path) -> None:
+def pack(zip_path: Path, source: Path) -> None:
+    DATABASE_FILE = source / "Dados" / "database.db"
+    NOTES_ROOT = source / "Notas"
+    PROJECTS_ROOT = source / "Projetos"
     print(f"Banco: {DATABASE_FILE} ({'existe' if DATABASE_FILE.exists() else 'NÃO EXISTE'})")
     print(f"Notas: {NOTES_ROOT} ({'existe' if NOTES_ROOT.exists() else 'não existe, ok'})")
     print(f"Projetos: {PROJECTS_ROOT} ({'existe' if PROJECTS_ROOT.exists() else 'não existe, ok'})")
@@ -57,6 +58,7 @@ def upload(zip_path: Path, url: str, token: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", required=True, help="Pasta com os dados antigos (Dados/database.db, Notas/, Projetos/)")
     parser.add_argument("--url", help="Endereço do servidor novo (ex.: https://xxx.up.railway.app)")
     parser.add_argument("--token", help="O mesmo valor de MIGRATION_TOKEN configurado no servidor")
     parser.add_argument("--out", default="migration.zip", help="Onde salvar o .zip (padrão: migration.zip)")
@@ -64,11 +66,14 @@ def main() -> None:
     args = parser.parse_args()
 
     zip_path = Path(args.out).resolve()
-    pack(zip_path)
+    source = Path(args.source).resolve()
+    if not source.is_dir():
+        sys.exit(f"Pasta de origem não encontrada: {source}")
+    pack(zip_path, source)
 
     if args.url and args.token:
         if not args.yes:
-            confirm = input(f"\nIsso vai SUBSTITUIR o banco de dados de {args.url}. Digite SIM para continuar: ")
+            confirm = input(f"\nIsso vai enviar os dados para {args.url} (e substituir o banco, se for SQLite). Digite SIM para continuar: ")
             if confirm.strip().upper() != "SIM":
                 print("Cancelado.")
                 return

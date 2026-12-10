@@ -16,6 +16,14 @@ services:
       # Sem DATABASE_URL o back-end cai no SQLite, que e apagado a cada reinicio no plano free.
       - key: DATABASE_URL
         sync: false
-      # Arquivos (anexos de notas, imagens de projetos) ficam em /tmp e nao sobrevivem a reinicios no plano free.
-      - key: DATA_ROOT
-        value: /tmp/data
+      # Arquivos (anexos de notas, imagens de projetos, atualizacoes) ficam no Supabase Storage, nao no disco do host.
+      # Crie um bucket PRIVADO (padrao: lokos-files) e cole aqui a URL do projeto e a chave service_role.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
+      - key: STORAGE_BUCKET
+        value: lokos-files
+      # Chave Fernet que criptografa o token do GitHub guardado no banco (gere com: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())").
+      - key: SECRETS_KEY
+        sync: false

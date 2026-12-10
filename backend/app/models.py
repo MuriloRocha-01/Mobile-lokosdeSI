@@ -118,13 +118,13 @@ class Note(Base):
 
 
 class Attachment(Base):
-    """Foto ou PDF anexado a uma nota. O arquivo fica no HD, em NOTES_ROOT\\<file_path>."""
+    """Foto ou PDF anexado a uma nota. O arquivo fica no armazenamento em nuvem, em notes/<file_path>."""
 
     __tablename__ = "attachments"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     note_id: Mapped[int] = mapped_column(ForeignKey("notes.id", ondelete="CASCADE"), index=True)
-    file_path: Mapped[str] = mapped_column(String(300))  # relativo a NOTES_ROOT: "<id da nota>/<nome gerado>"
+    file_path: Mapped[str] = mapped_column(String(300))  # "<id da nota>/<nome gerado>"; chave na nuvem: notes/<file_path>
     file_type: Mapped[str] = mapped_column(String(10))  # image | pdf
     file_name: Mapped[str] = mapped_column(String(200))  # o nome original, para mostrar
     content_type: Mapped[str] = mapped_column(String(50))
@@ -165,7 +165,7 @@ class ProjectLog(Base):
 
 
 class ProjectImage(Base):
-    """Print de tela de um projeto. O arquivo fica em PROJECTS_ROOT\\<project_id>\\<stored_name>."""
+    """Print de tela de um projeto. O arquivo fica no armazenamento em nuvem, em projects/<project_id>/<stored_name>."""
 
     __tablename__ = "project_images"
 

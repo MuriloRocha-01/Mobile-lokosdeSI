@@ -2,7 +2,8 @@ import logging
 import re
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
+from sqlalchemy import text
 from fastapi.middleware.cors import CORSMiddleware
 
 from .errors import install_error_handling
@@ -23,8 +24,6 @@ from .routers import (
     voice_routes,
 )
 from .config import MIGRATION_TOKEN
-from .routers.updates_routes import ensure_updates_root
-from .storage import ensure_data_root
 
 
 class _HideStreamToken(logging.Filter):
@@ -43,11 +42,9 @@ class _HideStreamToken(logging.Filter):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logging.getLogger("uvicorn.access").addFilter(_HideStreamToken())
-    ensure_data_root()
-    ensure_updates_root()
     init_db()
     yield
-    engine.dispose()  # fecha o database.db de forma limpa (importante para um HD que será desconectado)
+    engine.dispose()  # fecha as conexões com o banco de forma limpa
 
 
 app = FastAPI(title="Lokos de S.I", version="0.7.0", lifespan=lifespan)
@@ -96,3 +93,16 @@ if MIGRATION_TOKEN:
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok"}
+
+
+@app.get("/health/db")
+def health_db() -> dict:
+    """Confere o banco de verdade (uma consulta). Um agendamento externo chama isto a cada poucos dias:
+    o plano gratuito do Supabase pausa o projeto depois de 7 dias sem atividade, e isto conta como atividade."""
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+            conn.execute(text("SELECT COUNT(*) FROM users")).scalar()
+    except Exception:
+        raise HTTPException(status_code=503, detail="Banco de dados indisponível.") from None
+    return {"status": "ok", "database": "ok"}

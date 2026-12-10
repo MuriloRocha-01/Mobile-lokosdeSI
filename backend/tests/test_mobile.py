@@ -8,9 +8,7 @@ from pathlib import Path
 from datetime import date
 
 TEMP = tempfile.TemporaryDirectory()
-os.environ['DATA_ROOT'] = TEMP.name
 os.environ['DATABASE_FILE'] = str(Path(TEMP.name) / 'test.db')
-os.environ['UPDATES_ROOT'] = str(Path(TEMP.name) / 'updates')
 os.environ['JWT_SECRET'] = 'test-only-secret-not-used-in-production-123456'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi import FastAPI
@@ -59,6 +57,10 @@ class MobileTests(unittest.TestCase):
         legacy.dispose()
 
     def test_full_flow(self):
+        # O "hoje" do servidor é fixo: o teste usa datas de outubro/2026 e o resultado não pode depender do dia em que roda.
+        from unittest.mock import patch
+        clock = patch('app.routers.finance_routes.finance_today', return_value=date(2026, 10, 15))
+        clock.start(); self.addCleanup(clock.stop)
         def register(email):
             response = client.post('/auth/register', json={'name':'Pessoa teste','email':email,'password':'Test-only-123'})
             self.assertEqual(response.status_code, 201, response.text)
@@ -134,14 +136,15 @@ class MobileTests(unittest.TestCase):
         self.assertTrue(any(t['recurrence_parent_id']==recurring.json()['id'] and t['card_id']==card and t['payment_method']=='debit_card' for t in rows))
         _migrate(); _migrate()
         self.assertIsNone(client.get('/updates/mobile/manifest').json())
-        root = Path(os.environ['UPDATES_ROOT'])
-        root.mkdir(exist_ok=True)
+        from app.blobs import get_store
+        store = get_store()
         release = dict(version='1.3.0',build_number=4,min_build_number=4,android_apk='mobile-4.apk',md5='a'*32,notes='')
-        (root/'mobile.json').write_text(json.dumps(release))
+        store.put('updates/mobile.json', json.dumps(release).encode(), 'application/json')
         self.assertEqual(client.get('/updates/mobile/manifest').status_code,503)
-        (root/'mobile-4.apk').write_bytes(b'test fixture')
+        store.put('updates/mobile-4.apk', b'test fixture', 'application/octet-stream')
         self.assertEqual(client.get('/updates/mobile/manifest').json(),release)
-        (root/'mobile.json').write_text(json.dumps({**release,'android_apk':'../unsafe.apk'}))
+        self.assertEqual(client.get('/updates/mobile-4.apk').content,b'test fixture')
+        store.put('updates/mobile.json', json.dumps({**release,'android_apk':'../unsafe.apk'}).encode(), 'application/json')
         self.assertEqual(client.get('/updates/mobile/manifest').status_code,503)
         next_cycle=client.get('/finance/summary?cycle=true&today=2026-10-31',headers=a).json()
         self.assertEqual(next_cycle['income'],0)

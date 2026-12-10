@@ -202,13 +202,9 @@ Backend alterado: pasta `backend/` deste repositório. Instale requirements.txt 
 
 Esta versão requer um novo APK (novos módulos nativos). Instale primeiro o build 3, versão 1.2.0, com a mesma assinatura dos APKs anteriores. Builds antigos sem o verificador precisam dessa primeira instalação manual.
 
-Para lançamentos seguintes, aumente version/versionCode no app.json, gere o APK com o mesmo perfil e assinatura e publique no UPDATES_ROOT do servidor:
+Para lançamentos seguintes, aumente version/versionCode no app.json, gere o APK com o mesmo perfil e assinatura e publique no armazenamento em nuvem do servidor (bucket `lokos-files`, pasta `updates/`): envie o `.apk` e um `mobile.json` com `version`, `build_number`, `min_build_number`, `android_apk` (nome do arquivo), `md5` (do APK) e `notes`.
 
-~~~powershell
-& ./publish-mobile-update.ps1 -Apk C:/caminho/app.apk -UpdatesRoot F:/Atualizacoes -Version 1.3.0 -BuildNumber 4
-~~~
-
-Substitua os caminhos pelo APK e UPDATES_ROOT reais. Por padrão MinimumBuild é o build publicado: versões anteriores ficam bloqueadas ao consultar /updates/mobile/manifest. O app baixa automaticamente via HTTPS, verifica MD5 contra corrupção e pede a confirmação de instalação do Android. O sistema pode exigir autorização para instalar apps desta origem. Nunca desinstale o aplicativo para atualizar. O APK deve manter a assinatura e o identificador originais.
+Por padrão MinimumBuild é o build publicado: versões anteriores ficam bloqueadas ao consultar /updates/mobile/manifest. O app baixa automaticamente via HTTPS, verifica MD5 contra corrupção e pede a confirmação de instalação do Android. O sistema pode exigir autorização para instalar apps desta origem. Nunca desinstale o aplicativo para atualizar. O APK deve manter a assinatura e o identificador originais.
 
 Uma exigência já recebida fica guardada e continua bloqueando offline. Sem conexão, não é possível descobrir uma exigência ainda não recebida. A verificação está desativada no Expo Go/desenvolvimento e web; o fluxo APK é exclusivo de Android. Para distribuição pela Play Store, substituir esse instalador pelo fluxo da loja.
 

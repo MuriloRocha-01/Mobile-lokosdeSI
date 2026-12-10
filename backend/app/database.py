@@ -1,7 +1,6 @@
 """Banco de dados com SQLAlchemy: SQLite (um arquivo, database.db) ou Postgres (DATABASE_URL)."""
 
 from collections.abc import Iterator
-from pathlib import Path
 import sqlite3
 from datetime import datetime, timezone
 
@@ -32,8 +31,8 @@ if IS_SQLITE:
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA busy_timeout=5000")  # espera até 5 s em vez de falhar se o arquivo estiver ocupado
         # O modo do diário fica no padrão (DELETE) de propósito: no WAL o banco viraria três arquivos
-        # (.db, -wal e -shm) e dados recentes ficariam fora do .db, o que é ruim para um HD que se
-        # leva de um PC a outro e pode ser desconectado a qualquer momento.
+        # (.db, -wal e -shm) e dados recentes ficariam fora do .db, o que é ruim para um arquivo
+        # que pode ser copiado ou interrompido a qualquer momento.
         cursor.close()
 else:
     # Postgres hospedado (Supabase etc.): pool pequeno e reconexão automática, pois o plano gratuito
@@ -65,11 +64,6 @@ def init_db() -> None:
     """Cria o database.db e as tabelas se ainda não existirem."""
     from . import models  # noqa: F401  (importar registra as tabelas em Base.metadata)
 
-    if IS_SQLITE and not Path(DATABASE_FILE.anchor).exists():
-        raise RuntimeError(
-            f"A unidade {DATABASE_FILE.anchor} não foi encontrada. "
-            "Conecte o HD ou ajuste a variável DATA_ROOT (ou DATABASE_FILE)."
-        )
     if IS_SQLITE:
         DATABASE_FILE.parent.mkdir(parents=True, exist_ok=True)
     backup_before_mobile_migration()
@@ -78,8 +72,7 @@ def init_db() -> None:
     except OperationalError as exc:
         raise RuntimeError(
             f"Não foi possível criar/abrir o banco de dados ({DATABASE_FILE if IS_SQLITE else 'Postgres'}). "
-            "Confira se há permissão para criar arquivos nessa pasta (na raiz de um disco o Windows "
-            f"costuma permitir só pastas). Detalhe: {exc.orig}"
+            f"Confira a conexão (DATABASE_URL) ou a permissão da pasta do SQLite. Detalhe: {exc.orig}"
         ) from exc
     _migrate()
     seed_categories()

@@ -1,7 +1,7 @@
-"""Espaço usado por cada convidado: anexos das notas e imagens dos projetos dele.
+"""Espaço usado por cada convidado: anexos das notas e imagens dos projetos dele (somados pelo banco).
 
 O dono do servidor não tem limite. A soma é guardada por alguns segundos (percorrer milhares de
-arquivos a cada envio seria lento) e corrigida a cada gravação; apagar ou baixar coisas por fora
+linhas a cada envio seria lento) e corrigida a cada gravação; apagar ou baixar coisas por fora
 chama forget() para recontar.
 """
 
@@ -15,7 +15,6 @@ from sqlalchemy import func, select
 from .config import GUEST_QUOTA_BYTES
 from .database import SessionLocal
 from .models import Attachment, Note, Project, ProjectImage, User
-from .storage import folder_size, guest_base
 
 _TTL_SECONDS = 30
 _lock = threading.Lock()
@@ -28,8 +27,8 @@ def used(user: User) -> int:
         entry = _cache.get(user.id)
         if entry and now - entry[1] < _TTL_SECONDS:
             return entry[0]
-    total = folder_size(guest_base(user.id))  # fora do lock: pode demorar
-    with SessionLocal() as db:  # as imagens dos projetos ficam em outra pasta, mas são do convidado
+    total = 0  # fora do lock: pode demorar
+    with SessionLocal() as db:
         total += db.scalar(select(func.coalesce(func.sum(ProjectImage.size), 0)).join(Project, Project.id == ProjectImage.project_id).where(Project.user_id == user.id)) or 0
         total += db.scalar(select(func.coalesce(func.sum(Attachment.size), 0)).join(Note, Note.id == Attachment.note_id).where(Note.user_id == user.id)) or 0
     with _lock:

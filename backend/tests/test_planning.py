@@ -8,9 +8,7 @@ from datetime import date
 from decimal import Decimal
 
 TEMP = tempfile.TemporaryDirectory()
-os.environ['DATA_ROOT'] = TEMP.name
 os.environ['DATABASE_FILE'] = str(Path(TEMP.name) / 'planning.db')
-os.environ['UPDATES_ROOT'] = str(Path(TEMP.name) / 'updates')
 os.environ['JWT_SECRET'] = 'test-only-planning-secret-1234567890'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi import FastAPI

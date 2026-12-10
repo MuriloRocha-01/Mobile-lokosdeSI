@@ -1,18 +1,16 @@
 import re
-import shutil
 import uuid
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-import aiofiles
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import quota
 from ..auth import get_current_user
-from ..config import PROJECTS_ROOT
+from ..blobs import BlobError, get_store
 from ..database import get_db
 from ..models import Project, ProjectImage, ProjectLog, User
 from ..schemas import (
@@ -24,7 +22,7 @@ from ..schemas import (
     ProjectSummary,
     ProjectUpdate,
 )
-from ..storage import resolve_under
+from ..storage import project_key, project_prefix, read_upload
 
 router = APIRouter(prefix="/projects", tags=["projetos"])
 
@@ -92,10 +90,6 @@ def get_owned_project(db: Session, user: User, project_id: int) -> Project:
     if project is None:
         raise HTTPException(status_code=404, detail="Projeto não encontrado.")
     return project
-
-
-def _project_folder(project_id: int) -> Path:
-    return resolve_under(PROJECTS_ROOT, str(project_id))
 
 
 def _counts(db: Session, project_ids: list[int]) -> tuple[dict[int, int], dict[int, int]]:
@@ -184,11 +178,14 @@ def update_project(
 
 @router.delete("/{project_id}", status_code=204)
 def delete_project(project_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Response:
-    """Exclui o projeto, o changelog e as imagens (inclusive os arquivos no HD). Não dá para desfazer."""
+    """Exclui o projeto, o changelog e as imagens (inclusive os arquivos na nuvem). Não dá para desfazer."""
     project = get_owned_project(db, user, project_id)
     db.delete(project)  # o banco apaga logs e imagens em cascata (ON DELETE CASCADE)
     db.commit()
-    shutil.rmtree(_project_folder(project_id), ignore_errors=True)
+    try:
+        get_store().delete_prefix(project_prefix(project_id))
+    except BlobError:
+        pass  # o projeto já foi apagado; sobra só o arquivo, que ninguém mais enxerga
     return Response(status_code=204)
 
 
@@ -278,7 +275,7 @@ async def upload_image(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ImageOut:
-    """Recebe um print (PNG, JPEG, GIF ou WebP até 10 MB), grava no HD e devolve a URL local dele."""
+    """Recebe um print (PNG, JPEG, GIF ou WebP até 10 MB), grava na nuvem e devolve a URL dele."""
     project = get_owned_project(db, user, project_id)
     total = db.scalar(select(func.count()).select_from(ProjectImage).where(ProjectImage.project_id == project_id)) or 0
     if total >= MAX_IMAGES_PER_PROJECT:
@@ -290,29 +287,14 @@ async def upload_image(
         raise HTTPException(status_code=400, detail="Formato não aceito. Envie uma imagem PNG, JPEG, GIF ou WebP.")
     content_type, extension = detected
 
-    folder = _project_folder(project_id)
-    folder.mkdir(parents=True, exist_ok=True)
     stored_name = f"{uuid.uuid4().hex}{extension}"
-    destination = folder / stored_name
-
-    size = 0
-    completed = False
-    budget = quota.remaining(user)
+    key = project_key(project_id, stored_name)
+    data = await read_upload(file, head, MAX_IMAGE_BYTES, "A imagem passa de 10 MB.", quota.remaining(user))
+    size = len(data)
     try:
-        async with aiofiles.open(destination, "xb") as out:
-            chunk = head
-            while chunk:
-                size += len(chunk)
-                if size > MAX_IMAGE_BYTES:
-                    raise HTTPException(status_code=413, detail="A imagem passa de 10 MB.")
-                if budget is not None and size > budget:
-                    raise HTTPException(status_code=413, detail="Isso não cabe no seu espaço restante neste servidor.")
-                await out.write(chunk)
-                chunk = await file.read(CHUNK_SIZE)
-        completed = True
-    finally:
-        if not completed:  # envio interrompido, grande demais ou disco cheio: não deixa arquivo pela metade
-            destination.unlink(missing_ok=True)
+        await run_in_threadpool(get_store().put, key, data, content_type)
+    except BlobError:
+        raise HTTPException(status_code=503, detail="O armazenamento de arquivos está indisponível. Tente de novo.") from None
 
     image = ProjectImage(
         project_id=project_id,
@@ -328,7 +310,7 @@ async def upload_image(
         db.commit()
     except Exception:
         db.rollback()
-        destination.unlink(missing_ok=True)
+        get_store().delete(key)
         raise
     quota.add(user, size)
     return _image_out(image)
@@ -343,14 +325,17 @@ def _owned_image(db: Session, user: User, project_id: int, image_id: int) -> tup
 
 
 @router.get("/{project_id}/images/{image_id}/file")
-def image_file(project_id: int, image_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> FileResponse:
+def image_file(project_id: int, image_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Response:
     """O arquivo da imagem. Exige o token de login (por isso o app o busca com fetch e não com <img src>)."""
     _, image = _owned_image(db, user, project_id, image_id)
-    path = _project_folder(project_id) / image.stored_name
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="O arquivo desta imagem não está mais no HD.")
-    return FileResponse(
-        path,
+    try:
+        data = get_store().get(project_key(project_id, image.stored_name))
+    except BlobError:
+        raise HTTPException(status_code=503, detail="O armazenamento de arquivos está indisponível. Tente de novo.") from None
+    if data is None:
+        raise HTTPException(status_code=404, detail="O arquivo desta imagem não está mais no armazenamento.")
+    return Response(
+        content=data,
         media_type=image.content_type,
         # no-cache: o navegador pode guardar a imagem, mas precisa perguntar ao servidor (com o login) antes
         # de reutilizá-la. Com max-age ele mostraria a cópia guardada até para quem não está logado.
@@ -361,7 +346,10 @@ def image_file(project_id: int, image_id: int, user: User = Depends(get_current_
 @router.delete("/{project_id}/images/{image_id}", status_code=204)
 def delete_image(project_id: int, image_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Response:
     project, image = _owned_image(db, user, project_id, image_id)
-    (_project_folder(project_id) / image.stored_name).unlink(missing_ok=True)
+    try:
+        get_store().delete(project_key(project_id, image.stored_name))
+    except BlobError:
+        pass
     db.delete(image)
     project.updated_at = _now()
     db.commit()

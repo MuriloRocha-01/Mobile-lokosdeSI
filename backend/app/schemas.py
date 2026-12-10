@@ -332,7 +332,7 @@ class GuestOut(BaseModel):
     created_at: UtcDatetime
     storage_bytes: int | None = None  # espaço usado na pasta do convidado
     storage_limit: int | None = None  # limite por convidado
-    folder: str | None = None  # onde os arquivos dele ficam no HD
+    folder: str | None = None  # não usado: os arquivos ficam no armazenamento em nuvem
 
 
 # ------------------------------------------------------------------------- finanças

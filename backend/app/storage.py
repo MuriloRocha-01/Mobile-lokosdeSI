@@ -1,44 +1,39 @@
-import os
-from pathlib import Path
-
-from fastapi import HTTPException
-
-from .config import DATA_ROOT, GUESTS_ROOT
+"""Utilidades de armazenamento: chaves dos arquivos na nuvem (ver blobs.py)."""
 
 
-def ensure_data_root() -> None:
-    """Confere que o HD de dados está conectado (senão nada mais no app funciona: banco, notas, projetos...)."""
-    if not Path(DATA_ROOT.anchor).exists():
-        raise RuntimeError(
-            f"A unidade {DATA_ROOT.anchor} não foi encontrada. "
-            "Conecte o HD secundário ou ajuste a variável DATA_ROOT."
-        )
-    DATA_ROOT.mkdir(parents=True, exist_ok=True)
+def note_key(file_path: str) -> str:
+    """Chave de um anexo de nota; 'file_path' é o "<id da nota>/<nome>" guardado no banco."""
+    return f"notes/{file_path}"
 
 
-def resolve_under(root: Path, relative: str = "") -> Path:
-    """Converte um caminho relativo em um caminho absoluto dentro de 'root'.
-
-    Bloqueia tentativas de sair da pasta raiz (ex: '..\\..\\Windows' ou 'C:\\Windows').
-    """
-    target = (root / relative).resolve()
-    if target != root and root not in target.parents:
-        raise HTTPException(status_code=400, detail="Caminho inválido.")
-    return target
+def note_prefix(note_id: int) -> str:
+    return f"notes/{note_id}/"
 
 
-def guest_base(user_id: int) -> Path:
-    """Onde fica o espaço de uma conta convidada no HD: Convidados/<id>/."""
-    return GUESTS_ROOT / str(user_id)
+def project_key(project_id: int, stored_name: str) -> str:
+    return f"projects/{project_id}/{stored_name}"
 
 
-def folder_size(root: Path) -> int:
-    """Soma do tamanho de tudo dentro de uma pasta."""
-    total = 0
-    for dirpath, _dirs, files in os.walk(root):
-        for name in files:
-            try:
-                total += os.path.getsize(os.path.join(dirpath, name))
-            except OSError:
-                pass  # arquivo sumiu no meio da contagem
-    return total
+def project_prefix(project_id: int) -> str:
+    return f"projects/{project_id}/"
+
+
+def update_key(filename: str) -> str:
+    return f"updates/{filename}"
+
+
+async def read_upload(file, head: bytes, limit: int, too_big: str, budget: int | None, chunk_size: int = 1024 * 1024) -> bytes:
+    """Lê o resto do envio (já com o começo em 'head') para a memória, respeitando o limite do arquivo
+    e o espaço restante do convidado. Como o destino é a nuvem, o arquivo inteiro é montado antes de subir."""
+    from fastapi import HTTPException
+
+    data = bytearray()
+    chunk = head
+    while chunk:
+        data += chunk
+        if len(data) > limit:
+            raise HTTPException(status_code=413, detail=too_big)
+        if budget is not None and len(data) > budget:
+            raise HTTPException(status_code=413, detail="Isso não cabe no seu espaço restante neste servidor.")
+        chunk = await file.read(chunk_size)
+    return bytes(data)
