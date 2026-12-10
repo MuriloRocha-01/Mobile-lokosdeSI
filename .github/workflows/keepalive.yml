@@ -1,0 +1,29 @@
+# Mantém o banco do Supabase (plano gratuito) ativo: ele pausa o projeto depois de 7 dias sem uso.
+# A cada 3 dias chama /health/db no servidor, que faz uma consulta de verdade no banco (e acorda o
+# Render, que dorme quando fica parado). Não usa segredos.
+#
+# Se o servidor mudar de endereço, crie a variável de repositório KEEPALIVE_URL (Settings -> Secrets and
+# variables -> Actions -> Variables) com o endereço novo, sem barra no final.
+#
+# Atenção: o GitHub desliga agendamentos de repositórios sem nenhuma atividade por 60 dias. Se isso
+# acontecer, entre em Actions e reative o workflow (ou faça qualquer commit).
+name: keepalive
+
+on:
+  schedule:
+    - cron: "17 11 */3 * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Chamar /health/db
+        env:
+          BASE_URL: ${{ vars.KEEPALIVE_URL || 'https://mobile-lokosdesi-backend.onrender.com' }}
+        run: |
+          # O Render gratuito leva ~50 s para acordar: tenta algumas vezes antes de desistir.
+          curl --fail --silent --show-error --max-time 90 --retry 5 --retry-delay 20 --retry-all-errors "$BASE_URL/health/db"
