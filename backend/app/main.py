@@ -105,4 +105,6 @@ def health_db() -> dict:
             conn.execute(text("SELECT COUNT(*) FROM users")).scalar()
     except Exception:
         raise HTTPException(status_code=503, detail="Banco de dados indisponível.") from None
-    return {"status": "ok", "database": "ok"}
+    # "engine" mostra qual banco está em uso (postgresql ou sqlite): um servidor que caiu no SQLite local
+    # por falta de DATABASE_URL responderia "ok" do mesmo jeito, e isso precisa ficar visível.
+    return {"status": "ok", "database": "ok", "engine": engine.dialect.name}

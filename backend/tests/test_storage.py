@@ -94,7 +94,7 @@ class HealthTests(unittest.TestCase):
         from app.main import app as main_app
         probe = TestClient(main_app)
         self.assertEqual(probe.get('/health').json(), {'status': 'ok'})
-        self.assertEqual(probe.get('/health/db').json(), {'status': 'ok', 'database': 'ok'})
+        self.assertEqual(probe.get('/health/db').json(), {'status': 'ok', 'database': 'ok', 'engine': 'sqlite'})  # os testes usam SQLite
 
     def test_health_db_reports_failure(self):
         from unittest.mock import patch
