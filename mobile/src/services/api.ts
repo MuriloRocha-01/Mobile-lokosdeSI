@@ -1,4 +1,4 @@
-import type { FinancialProfile, ProfileInput, FinanceCard, PaymentMethod, AgendaItem, AuthResult, AuthUser, Cashflow, FinanceSummary, Recurrence, Transaction, TransactionCategory, TransactionPage, TransactionRecurrence, TransactionType } from '../@types/api'
+import type { AccountInput, FinanceAccount, FinanceTransfer, TransferInput, FinancialProfile, ProfileInput, FinanceCard, PaymentMethod, AgendaItem, AuthResult, AuthUser, Cashflow, FinanceSummary, Recurrence, Transaction, TransactionCategory, TransactionPage, TransactionRecurrence, TransactionType } from '../@types/api'
 
 /** Erro com uma mensagem pronta para mostrar (em português). */
 export class ApiError extends Error {
@@ -130,6 +130,13 @@ export const getProfile = (): Promise<FinancialProfile | null> => request('/auth
 export const saveProfile = (profile: ProfileInput): Promise<FinancialProfile> => request('/auth/profile', { method: 'PUT', body: JSON.stringify(profile) })
 export const getCards = (today: string): Promise<FinanceCard[]> => request('/finance/cards?today=' + today)
 export const createCard = (name: string, last_four: string): Promise<FinanceCard> => request('/finance/cards', post({ name, last_four }))
+export const getAccounts = (includeArchived = false): Promise<FinanceAccount[]> => request('/finance/accounts' + (includeArchived ? '?include_archived=true' : ''))
+export const createAccount = (input: AccountInput): Promise<FinanceAccount> => request('/finance/accounts', post(input))
+export const updateAccount = (id: number, changes: Partial<AccountInput> & { is_default?: boolean; archived?: boolean }): Promise<FinanceAccount> => request('/finance/accounts/' + id, { method: 'PUT', body: JSON.stringify(changes) })
+export const deleteAccount = (id: number): Promise<void> => request('/finance/accounts/' + id, { method: 'DELETE' })
+export const getTransfers = (limit = 30): Promise<FinanceTransfer[]> => request('/finance/transfers?limit=' + limit)
+export const createTransfer = (input: TransferInput): Promise<FinanceTransfer> => request('/finance/transfers', post(input))
+export const deleteTransfer = (id: number): Promise<void> => request('/finance/transfers/' + id, { method: 'DELETE' })
 export const getCycleSummary = (today: string, cardId?: number): Promise<FinanceSummary> => request('/finance/summary?cycle=true&today=' + today + (cardId !== undefined ? '&card_id=' + cardId : ''))
 export const getMe = (): Promise<AuthUser> => request('/auth/me')
 
@@ -193,6 +200,8 @@ export interface NewTransaction {
   time?: string | null
   payment_method?: PaymentMethod | null
   card_id?: number | null
+  /** Vazio = conta padrão. */
+  account_id?: number | null
   description: string
   amount: number
   date: string

@@ -1,4 +1,6 @@
 import type { TransactionType } from '../@types/api'
+// Igual a MAX_CENTS em utils/limits.ts (aqui local: scripts/check-import.cjs carrega este arquivo sem resolver imports).
+const MAX_CENTS = 2_000_000_000
 
 export const MAX_STATEMENT_BYTES = 2 * 1024 * 1024
 export const MAX_STATEMENT_ROWS = 1000
@@ -16,7 +18,7 @@ export function moneyCents(input: string, decimal: ',' | '.'): number {
   if (!new RegExp(`^(?:\\d+|\\d{1,3}(?:${escaped}\\d{3})+)(?:${dec}\\d{1,2})?$`).test(value)) throw new Error(`Valor inválido: ${input}`)
   const [whole, fraction = ''] = value.split(group).join('').split(decimal)
   const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
-  if (!Number.isSafeInteger(cents) || cents > 99999999999) throw new Error('Valor fora do limite de importação.')
+  if (!Number.isSafeInteger(cents) || cents > MAX_CENTS) throw new Error('Valor fora do limite de importação.')
   return negative ? -cents : cents
 }
 

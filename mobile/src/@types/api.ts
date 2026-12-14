@@ -38,6 +38,7 @@ export interface Transaction {
   payment_method: PaymentMethod | null
   card_id: number | null
   card: FinanceCard | null
+  account_id?: number | null
   id: number
   description: string
   amount: number
@@ -126,6 +127,49 @@ export interface AgendaItem {
 }
 
 export type PaymentMethod = 'credit_card' | 'debit_card' | 'cash' | 'pix' | 'meal_voucher'
+export type AccountKind = 'checking' | 'savings' | 'cash' | 'wallet' | 'investment'
+
+/** Onde o dinheiro está (conta no banco, dinheiro vivo...). `balance` é o saldo de hoje. */
+export interface FinanceAccount {
+  id: number
+  name: string
+  kind: AccountKind
+  institution: string
+  color: string
+  icon: string
+  opening_balance: number
+  is_default: boolean
+  archived: boolean
+  balance: number
+}
+
+/** Dinheiro que mudou de uma conta sua para outra. Não é receita nem despesa. */
+export interface FinanceTransfer {
+  id: number
+  from_account_id: number
+  to_account_id: number
+  amount: number
+  /** "2026-09-20" */
+  date: string
+  time: string | null
+  description: string
+  status: 'pending' | 'settled'
+}
+
+export interface TransferInput {
+  from_account_id: number
+  to_account_id: number
+  amount: number
+  description?: string
+}
+
+export interface AccountInput {
+  name: string
+  kind: AccountKind
+  institution: string
+  opening_balance: number
+}
+
 export interface FinanceCard { id: number; name: string; last_four: string; income?: number; expense?: number; balance?: number }
 export interface FinancialProfile { name: string; salary_day: number; bills_day: number; cycle_day: number; photo: string | null }
 export interface ProfileInput extends FinancialProfile { card?: { name: string; last_four: string } }

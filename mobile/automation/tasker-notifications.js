@@ -17,7 +17,7 @@ var parseBankNotification = (function parseBankNotification(bank, text, received
         throw new Error('A notificação precisa ter exatamente um valor em reais (R$ 123,45).');
     const parts = amounts[0][1].replace(/\./g, '').split(',');
     const cents = Number(parts[0]) * 100 + Number(parts[1]);
-    if (!Number.isSafeInteger(cents) || cents <= 0 || cents > 99999999999)
+    if (!Number.isSafeInteger(cents) || cents <= 0 || cents > 2000000000)
         throw new Error('Valor fora do limite de importação.');
     const explicitDates = [...text.matchAll(/\b(?:\d{2}\/\d{2}\/\d{4}|\d{4}-\d{2}-\d{2})\b/g)];
     if (explicitDates.length > 1)
