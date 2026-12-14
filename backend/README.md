@@ -36,6 +36,7 @@ python run.py
 | `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` | Armazenamento em nuvem (Supabase Storage) das atualizações do app (só a última versão do instalador e do APK). A chave é a `service_role`: só no servidor, nunca no app. Sem nenhum armazenamento (nem Supabase nem volume) os arquivos ficam na memória e somem ao reiniciar (só para desenvolvimento) |
 | `BLOB_DIR` | Pasta de um volume persistente para os arquivos (alternativa ao Supabase). No Railway não precisa definir: ao anexar um volume ao serviço, ele define `RAILWAY_VOLUME_MOUNT_PATH` e o backend usa a subpasta `blobs` dele. Com `SUPABASE_URL` definida, o Supabase tem prioridade |
 | `STORAGE_BUCKET` | Nome do bucket privado (padrão `lokos-files`). Os arquivos ficam em `updates/` |
+| `CORS_ORIGINS` | Origens extras permitidas no navegador, separadas por vírgula (ex.: `http://localhost:8081`, para testar a versão web do app do celular). Vazio por padrão; só aceita `http(s)://host[:porta]` |
 | `SECRETS_KEY` | Chave Fernet dos segredos guardados no banco (token do GitHub). Defina em servidor hospedado |
 | `DATABASE_FILE` | SQLite só para desenvolvimento, quando não há `DATABASE_URL` (padrão: pasta do app no usuário, nunca um HD) |
 | `JWT_SECRET_FILE` | Arquivo onde o segredo gerado é guardado |

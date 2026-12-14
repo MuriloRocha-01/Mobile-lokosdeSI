@@ -6,6 +6,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from sqlalchemy import text
 from fastapi.middleware.cors import CORSMiddleware
 
+from .config import CORS_ORIGINS_EXTRA
 from .errors import install_error_handling
 from .auth import get_current_user, require_admin
 from .database import engine, init_db
@@ -48,10 +49,11 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Lokos de S.I", version="0.7.0", lifespan=lifespan)
 
 # Só o app Electron pode chamar a API a partir de uma tela: em desenvolvimento ele roda em
-# localhost:5173 e, empacotado, em app://renderer (ver frontend/src/main/main.ts).
+# localhost:5173 e, empacotado, em app://renderer (ver frontend/src/main/main.ts). CORS_ORIGINS (config.py)
+# acrescenta outras origens, por exemplo a versão web do app do celular em testes.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "app://renderer"],
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "app://renderer", *CORS_ORIGINS_EXTRA],
     allow_methods=["GET", "POST", "PUT", "DELETE"],  # PUT e DELETE: o Bloco de Notas
     allow_headers=["Content-Type", "Authorization"],
     expose_headers=["X-Request-ID"],

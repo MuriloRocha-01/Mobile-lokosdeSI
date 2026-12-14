@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 
 # Dados em nuvem: o banco é o Postgres (DATABASE_URL) e as atualizações do app ficam no Supabase Storage (blobs.py).
@@ -40,3 +41,12 @@ API_PORT = int(os.environ.get("API_PORT", "8000"))
 
 # API do GitHub. Só muda em testes (um servidor de mentira local); o token só é enviado para cá.
 GITHUB_API_URL = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+
+# Origens extras que o navegador pode usar para chamar a API (CORS), separadas por vírgula. O app instalado
+# (celular e desktop) não precisa disto; serve para testar a versão web do app num endereço como
+# "http://localhost:8081". Só aceita http(s)://host[:porta], sem "*" nem caminho.
+CORS_ORIGINS_EXTRA = [
+    origin
+    for origin in (item.strip().rstrip("/") for item in os.environ.get("CORS_ORIGINS", "").split(","))
+    if re.fullmatch(r"https?://[A-Za-z0-9.-]+(:\d{1,5})?", origin)
+]

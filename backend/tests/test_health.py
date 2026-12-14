@@ -28,6 +28,30 @@ class HealthTests(unittest.TestCase):
             self.assertEqual(client.get('/health/db').status_code, 503)
 
 
+class CorsTests(unittest.TestCase):
+    def preflight(self, origin):
+        return client.options('/auth/login', headers={'Origin': origin, 'Access-Control-Request-Method': 'POST'})
+
+    def test_default_origins(self):
+        self.assertEqual(self.preflight('http://localhost:5173').headers.get('access-control-allow-origin'), 'http://localhost:5173')
+        self.assertIsNone(self.preflight('http://localhost:8081').headers.get('access-control-allow-origin'))
+        self.assertIsNone(self.preflight('https://outro-site.example').headers.get('access-control-allow-origin'))
+
+    def test_extra_origins_are_validated(self):
+        import importlib
+        from app import config
+        saved = os.environ.get('CORS_ORIGINS')
+        os.environ['CORS_ORIGINS'] = ' http://localhost:8081/ , *, https://x.example/caminho, javascript:alert(1), https://ok.example '
+        try:
+            importlib.reload(config)
+            self.assertEqual(config.CORS_ORIGINS_EXTRA, ['http://localhost:8081', 'https://ok.example'])
+        finally:
+            os.environ.pop('CORS_ORIGINS', None)
+            if saved is not None:
+                os.environ['CORS_ORIGINS'] = saved
+            importlib.reload(config)
+
+
 def tearDownModule():
     engine.dispose()
 
