@@ -136,6 +136,8 @@ class SupabaseStore:
 
     def _check(self, response: httpx.Response, action: str) -> None:
         if response.status_code >= 400:
+            # Só o código HTTP vai para o log (o corpo pode citar chaves); sem isso, um 503 não diz o motivo.
+            log.warning("Supabase Storage: falha ao %s (HTTP %s).", action, response.status_code)
             raise BlobError(f"Armazenamento: falha ao {action} ({response.status_code}).")
 
     def put(self, key: str, data: bytes, content_type: str) -> None:
@@ -151,6 +153,7 @@ class SupabaseStore:
         try:
             response = self._client.get(self._object_url(key))
         except httpx.HTTPError as exc:
+            log.warning("Supabase Storage: sem conexão (%s).", type(exc).__name__)
             raise BlobError("Armazenamento indisponível.") from exc
         if response.status_code in (400, 404):  # o Supabase responde 400 "not_found" para objeto inexistente
             return None
