@@ -300,6 +300,8 @@ class FinanceCard(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(60))
     last_four: Mapped[str] = mapped_column(String(4), default="")
+    # Conta que paga a fatura: as compras do cartão usam essa conta por padrão e "Pagar fatura" tira o dinheiro dela.
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("finance_accounts.id", ondelete="SET NULL"), default=None, index=True)
 
 
 ACCOUNT_KINDS = ("checking", "savings", "cash", "wallet", "investment")

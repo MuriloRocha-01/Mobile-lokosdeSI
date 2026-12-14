@@ -46,6 +46,15 @@ def resolve_account(db: Session, user_id: int, account_id: int | None) -> Financ
     return account
 
 
+def account_for_purchase(db: Session, user_id: int, account_id: int | None, card) -> FinanceAccount:
+    """Conta de uma compra: a escolhida; sem escolha, a do cartão (se ainda ativa); sem isso, a padrão."""
+    if account_id is None and card is not None and card.account_id is not None:
+        linked = db.get(FinanceAccount, card.account_id)
+        if linked is not None and linked.user_id == user_id and not linked.archived:
+            return linked
+    return resolve_account(db, user_id, account_id)
+
+
 def opening_balance(db: Session, user_id: int, account_id: int | None = None) -> Decimal:
     """Soma dos saldos iniciais (de todas as contas, ou só da indicada). Entra no saldo antes dos lançamentos."""
     query = select(func.coalesce(func.sum(FinanceAccount.opening_balance), 0)).where(FinanceAccount.user_id == user_id)

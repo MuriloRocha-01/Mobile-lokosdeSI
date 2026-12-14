@@ -77,6 +77,7 @@ def init_db() -> None:
         ) from exc
     _migrate()
     _migrate_accounts()
+    _migrate_card_accounts()
     _drop_unused_tables()
     seed_categories()
     seed_voice_groups()
@@ -205,6 +206,15 @@ def _migrate_accounts() -> None:
             account = default_account(db, user_id)
             db.query(Transaction).filter(Transaction.user_id == user_id, Transaction.account_id.is_(None)).update({"account_id": account.id})
         db.commit()
+
+
+def _migrate_card_accounts() -> None:
+    """Acrescenta `finance_cards.account_id` (conta que paga a fatura). Aditiva e idempotente; Postgres e SQLite."""
+    with engine.begin() as conn:
+        columns = {column["name"] for column in inspect(conn).get_columns("finance_cards")}
+        if "account_id" not in columns:
+            conn.exec_driver_sql("ALTER TABLE finance_cards ADD COLUMN account_id INTEGER REFERENCES finance_accounts (id) ON DELETE SET NULL")
+        conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_finance_cards_account_id ON finance_cards (account_id)")
 
 
 # Tabelas de funções removidas (anexos de notas e imagens de projetos): o app não as usa mais.

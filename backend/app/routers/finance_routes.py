@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
-from ..accounts import default_account, opening_balance, resolve_account, transfer_movement
+from ..accounts import account_for_purchase, default_account, opening_balance, resolve_account, transfer_movement
 from ..auth import get_current_user
 from ..database import begin_write, get_db
 from ..models import CATEGORY_ICONS, FinanceAccount, FinanceTransfer, SkippedFinanceOccurrence, InstallmentEntry, FinanceCard, FinancialProfile, Transaction, TransactionCategory, User
@@ -19,6 +19,9 @@ from ..schemas import (
     AccountCreate,
     AccountOut,
     AccountUpdate,
+    NetWorthAccount,
+    NetWorthDebt,
+    NetWorthOut,
     Cashflow,
     WidgetSnapshot,
     CardShare,
@@ -351,7 +354,7 @@ def create_transaction(payload: TransactionCreate, user: User = Depends(get_curr
     when = _check_date(payload.date or finance_today())
     recurrence, until = _clean_recurrence(payload.recurrence, when, payload.recurrence_until)
     card = _payment(db, user, payload.payment_method, payload.card_id)
-    account = resolve_account(db, user.id, payload.account_id)
+    account = account_for_purchase(db, user.id, payload.account_id, card)
     status = payload.status or ("pending" if when > finance_today() or payload.payment_method == "credit_card" else "settled")
     transaction = Transaction(
         status=status,
@@ -478,6 +481,27 @@ def _account_name_is_free(db: Session, user: User, name: str, ignore_id: int | N
         query = query.where(FinanceAccount.id != ignore_id)
     if db.scalar(query) is not None:
         raise HTTPException(409, f"Você já tem uma conta chamada “{name}”.")
+
+
+@router.get("/net-worth", response_model=NetWorthOut)
+def net_worth(user: User = Depends(get_current_user), db: Session = Depends(get_db), _: None = Depends(catch_up_recurring)) -> NetWorthOut:
+    """Patrimônio líquido de hoje: saldo das contas e investimentos menos o que ainda falta pagar no cartão."""
+    movement = _account_balances(db, user)
+    accounts = [
+        NetWorthAccount(id=a.id, name=a.name, kind=a.kind, archived=a.archived, balance=float(a.opening_balance + movement.get(a.id, Decimal(0))))
+        for a in db.scalars(select(FinanceAccount).where(FinanceAccount.user_id == user.id).order_by(FinanceAccount.is_default.desc(), FinanceAccount.id))
+    ]
+    owed = db.execute(
+        select(Transaction.card_id, func.sum(Transaction.amount))
+        .where(Transaction.user_id == user.id, Transaction.type == "expense", Transaction.payment_method == "credit_card", Transaction.status == "pending", Transaction.card_id.is_not(None))
+        .group_by(Transaction.card_id)
+    ).all()
+    cards = {c.id: c for c in db.scalars(select(FinanceCard).where(FinanceCard.user_id == user.id))}
+    debts = [NetWorthDebt(card_id=card_id, name=cards[card_id].name, last_four=cards[card_id].last_four, total=float(total)) for card_id, total in owed if card_id in cards]
+    investments = sum(a.balance for a in accounts if a.kind == "investment")
+    others = sum(a.balance for a in accounts if a.kind != "investment")
+    debt = sum(d.total for d in debts)
+    return NetWorthOut(accounts_total=round(others, 2), investments_total=round(investments, 2), debts_total=round(debt, 2), net_worth=round(others + investments - debt, 2), accounts=accounts, debts=debts)
 
 
 @router.get("/accounts", response_model=list[AccountOut])

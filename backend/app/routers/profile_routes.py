@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 from ..auth import get_current_user
 from ..database import get_db
 from ..models import FinanceCard, FinancialProfile, Transaction, User
-from ..schemas import CardBalance, CardCreate, CardOut, ProfileIn, ProfileOut
+from ..accounts import resolve_account
+from ..schemas import CardAccountUpdate, CardBalance, CardCreate, CardOut, ProfileIn, ProfileOut
 from .finance_routes import catch_up_recurring, finance_today
 
 router = APIRouter(tags=["perfil"])
@@ -86,8 +87,19 @@ def cards(today: date | None = None, user: User = Depends(get_current_user), db:
     result = []
     for card in db.scalars(select(FinanceCard).where(FinanceCard.user_id == user.id).order_by(FinanceCard.id)):
         income, expense = totals.get((card.id, "income"), 0), totals.get((card.id, "expense"), 0)
-        result.append(CardBalance(id=card.id, name=card.name, last_four=card.last_four, income=income, expense=expense, balance=round(income-expense, 2)))
+        result.append(CardBalance(id=card.id, name=card.name, last_four=card.last_four, account_id=card.account_id, income=income, expense=expense, balance=round(income-expense, 2)))
     return result
+
+
+@router.put("/finance/cards/{card_id}", response_model=CardOut)
+def set_card_account(card_id: int, payload: CardAccountUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Define (ou, com null, remove) a conta que paga a fatura deste cartão."""
+    card = db.scalar(select(FinanceCard).where(FinanceCard.id == card_id, FinanceCard.user_id == user.id))
+    if card is None:
+        raise HTTPException(404, "Cartão não encontrado.")
+    card.account_id = resolve_account(db, user.id, payload.account_id).id if payload.account_id is not None else None
+    db.commit()
+    return card
 
 
 @router.post("/finance/cards", response_model=CardOut, status_code=201)

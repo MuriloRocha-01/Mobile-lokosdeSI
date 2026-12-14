@@ -8,12 +8,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, func, text
 from sqlalchemy.orm import Session
 
-from ..accounts import opening_balance, resolve_account
+from ..accounts import account_for_purchase, opening_balance, resolve_account
 from ..auth import get_current_user
 from ..database import begin_write, get_db
 from ..models import SavingsGoal, SkippedFinanceOccurrence, CardCycle, CategoryBudget, FinanceCard, InstallmentEntry, Transaction, TransactionCategory, User
 from ..recurrence import occurrences
-from ..schemas import MAX_AMOUNT, TransactionCreate
+from ..schemas import MAX_AMOUNT, InvoicePay, InvoicePaid, TransactionCreate
 from .finance_routes import finance_today, _total, catch_up_recurring, _check_date, _clean_description, _get_visible_category, _money, _payment, _visible
 
 router = APIRouter(prefix="/finance/planning", tags=["planejamento"])
@@ -90,6 +90,42 @@ def save_cycle(card_id: int, payload: CycleInput, user: User = Depends(get_curre
     return payload
 
 
+@router.post("/cards/{card_id}/pay-invoice", response_model=InvoicePaid)
+def pay_invoice(card_id: int, payload: InvoicePay, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Paga a fatura de um mês: baixa, de uma vez, as compras pendentes dela e tira o dinheiro da conta escolhida.
+
+    Só mexe em lançamentos que já existem (a fatura é um agrupamento, não outra despesa); repetições futuras
+    só projetadas ficam de fora. Para desfazer, volte cada lançamento para pendente no extrato.
+    """
+    card = own_card(db, user, card_id)
+    cycle = db.get(CardCycle, card.id)
+    if cycle is None:
+        raise HTTPException(400, "Informe o fechamento e o vencimento deste cartão (Planejamento → Faturas) antes de pagar a fatura.")
+    paid_on = payload.date or finance_today()
+    if paid_on > finance_today():
+        raise HTTPException(400, "A data do pagamento não pode ser futura.")
+    _check_date(paid_on)
+    begin_write(db)
+    account = account_for_purchase(db, user.id, payload.account_id, card)
+    installment_ids = set(db.scalars(select(InstallmentEntry.transaction_id).join(Transaction).where(Transaction.user_id == user.id, Transaction.card_id == card.id)))
+    pending = db.scalars(select(Transaction).where(
+        Transaction.user_id == user.id, Transaction.card_id == card.id, Transaction.type == "expense",
+        Transaction.payment_method == "credit_card", Transaction.status == "pending",
+    ))
+    rows = [
+        row for row in pending
+        if (month_day(row.date, 0, cycle.due_day) if row.id in installment_ids else invoice_due(row.date, cycle)).strftime("%Y-%m") == payload.month
+    ]
+    if not rows:
+        raise HTTPException(400, "Não há compras pendentes nesta fatura.")
+    total = Decimal(0)
+    for row in rows:
+        row.status, row.settled_at, row.account_id = "settled", paid_on, account.id
+        total += row.amount
+    db.commit()
+    return InvoicePaid(card_id=card.id, month=payload.month, paid=len(rows), total=float(total), account_id=account.id, date=paid_on)
+
+
 @router.post("/installments", status_code=201)
 def add_installments(payload: InstallmentsInput, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if payload.type != "expense" or payload.recurrence != "none":
@@ -98,7 +134,7 @@ def add_installments(payload: InstallmentsInput, user: User = Depends(get_curren
     if category.type != "expense":
         raise HTTPException(400, "Escolha uma categoria de despesa.")
     card = _payment(db, user, payload.payment_method, payload.card_id)
-    account = resolve_account(db, user.id, payload.account_id)
+    account = account_for_purchase(db, user.id, payload.account_id, card)
     first = _check_date(payload.date or finance_today())
     _check_date(month_day(first, payload.count - 1, first.day))
     cycle = db.get(CardCycle, card.id) if card and payload.payment_method == "credit_card" else None
@@ -188,7 +224,7 @@ def planning(today: date, months: int = Query(default=6, ge=1, le=12), user: Use
     return {
         "today": today, "opening": float(opening), "overdue": {k: float(v) for k, v in overdue.items()}, "forecast": forecast,
         "budgets": [{"category_id": c.id, "name": c.name, "icon": c.icon, "color": c.color, "limit": float(budgets[c.id]) if c.id in budgets else None, "spent": float(spent.get(c.id, 0))} for c in categories],
-        "cards": [{"id": c.id, "name": c.name, "last_four": c.last_four, "closing_day": cycles[c.id].closing_day if c.id in cycles else None, "due_day": cycles[c.id].due_day if c.id in cycles else None} for c in cards],
+        "cards": [{"id": c.id, "name": c.name, "last_four": c.last_four, "account_id": c.account_id, "closing_day": cycles[c.id].closing_day if c.id in cycles else None, "due_day": cycles[c.id].due_day if c.id in cycles else None} for c in cards],
         "invoices": [{**v, "total": float(v["total"])} for v in invoices.values()],
     }
 

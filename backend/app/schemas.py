@@ -330,6 +330,11 @@ class CardCreate(BaseModel):
 class CardOut(CardCreate):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    account_id: int | None = None  # conta que paga a fatura (vazio = a conta padrão)
+
+
+class CardAccountUpdate(BaseModel):
+    account_id: int | None = None  # null desfaz o vínculo
 
 
 class CardBalance(CardOut):
@@ -383,6 +388,47 @@ class AccountUpdate(BaseModel):
     opening_balance: float | None = Field(default=None, ge=-_BALANCE_LIMIT, le=_BALANCE_LIMIT)
     is_default: bool | None = None
     archived: bool | None = None
+
+
+class NetWorthAccount(BaseModel):
+    id: int
+    name: str
+    kind: AccountKind
+    archived: bool
+    balance: float
+
+
+class NetWorthDebt(BaseModel):
+    card_id: int
+    name: str
+    last_four: str
+    total: float  # compras no crédito ainda não pagas (faturas abertas e parcelas futuras)
+
+
+class NetWorthOut(BaseModel):
+    """Patrimônio líquido = o que está guardado (contas e investimentos) − o que falta pagar no cartão."""
+
+    accounts_total: float  # contas, carteira e dinheiro vivo
+    investments_total: float  # contas do tipo investimento
+    debts_total: float
+    net_worth: float
+    accounts: list[NetWorthAccount]
+    debts: list[NetWorthDebt]
+
+
+class InvoicePay(BaseModel):
+    month: str = Field(pattern=r"^[0-9]{4}-(?:0[1-9]|1[0-2])$")  # mês do vencimento da fatura, "2026-12"
+    account_id: int | None = None  # de onde sai o dinheiro; vazio = conta do cartão, ou a padrão
+    date: date_type | None = None  # vazio = hoje
+
+
+class InvoicePaid(BaseModel):
+    card_id: int
+    month: str
+    paid: int  # quantos lançamentos foram baixados
+    total: float
+    account_id: int
+    date: date_type
 
 
 class AccountOut(BaseModel):
