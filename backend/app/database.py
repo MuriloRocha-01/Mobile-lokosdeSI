@@ -1,5 +1,6 @@
 """Banco de dados com SQLAlchemy: SQLite (um arquivo, database.db) ou Postgres (DATABASE_URL)."""
 
+import logging
 from collections.abc import Iterator
 import sqlite3
 from datetime import datetime, timezone
@@ -75,6 +76,8 @@ def init_db() -> None:
             f"Confira a conexão (DATABASE_URL) ou a permissão da pasta do SQLite. Detalhe: {exc.orig}"
         ) from exc
     _migrate()
+    _migrate_accounts()
+    _drop_unused_tables()
     seed_categories()
     seed_voice_groups()
 
@@ -178,6 +181,50 @@ def _migrate() -> None:
                 conn.exec_driver_sql("UPDATE transactions SET settled_at = date WHERE status = 'settled'")
         # Tabela só das exclusões do backup (função removida): apaga se ainda existir de uma versão antiga.
         conn.exec_driver_sql("DROP TABLE IF EXISTS user_settings")
+
+
+def _migrate_accounts() -> None:
+    """Contas financeiras: coluna `transactions.account_id` e a conta padrão de quem já tem lançamentos.
+
+    Roda em SQLite E em Postgres (o create_all cria a tabela nova, mas não acrescenta coluna a uma tabela que
+    já existe) e é idempotente: pode rodar a cada inicialização. Com saldo inicial 0 o saldo de cada pessoa
+    continua exatamente o mesmo de antes.
+    """
+    from sqlalchemy import select
+
+    from .accounts import default_account
+    from .models import Transaction
+
+    with engine.begin() as conn:
+        columns = {column["name"] for column in inspect(conn).get_columns("transactions")}
+        if "account_id" not in columns:
+            conn.exec_driver_sql("ALTER TABLE transactions ADD COLUMN account_id INTEGER REFERENCES finance_accounts (id) ON DELETE SET NULL")
+        conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_transactions_account_id ON transactions (account_id)")
+    with SessionLocal() as db:
+        for user_id in db.scalars(select(Transaction.user_id).where(Transaction.account_id.is_(None)).distinct()).all():
+            account = default_account(db, user_id)
+            db.query(Transaction).filter(Transaction.user_id == user_id, Transaction.account_id.is_(None)).update({"account_id": account.id})
+        db.commit()
+
+
+# Tabelas de funções removidas (anexos de notas e imagens de projetos): o app não as usa mais.
+UNUSED_TABLES = ("attachments", "project_images")
+
+
+def _drop_unused_tables() -> None:
+    """Apaga as tabelas das funções removidas, mas SÓ se estiverem vazias; com dados, deixa como estão e avisa.
+
+    Nada aqui apaga conteúdo de ninguém: uma tabela com linhas continua no banco até alguém decidir o que fazer.
+    """
+    with engine.begin() as conn:
+        existing = set(inspect(conn).get_table_names())
+        for name in UNUSED_TABLES:
+            if name not in existing:
+                continue
+            if conn.exec_driver_sql(f"SELECT COUNT(*) FROM {name}").scalar_one():
+                logging.getLogger(__name__).warning("A tabela %s não é mais usada, mas ainda tem linhas: mantida.", name)
+                continue
+            conn.exec_driver_sql(f"DROP TABLE {name}")
 
 
 def backup_before_mobile_migration() -> None:

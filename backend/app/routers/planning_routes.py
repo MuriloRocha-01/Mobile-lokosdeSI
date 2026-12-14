@@ -8,11 +8,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, func, text
 from sqlalchemy.orm import Session
 
+from ..accounts import opening_balance, resolve_account
 from ..auth import get_current_user
 from ..database import begin_write, get_db
 from ..models import SavingsGoal, SkippedFinanceOccurrence, CardCycle, CategoryBudget, FinanceCard, InstallmentEntry, Transaction, TransactionCategory, User
 from ..recurrence import occurrences
-from ..schemas import TransactionCreate
+from ..schemas import MAX_AMOUNT, TransactionCreate
 from .finance_routes import finance_today, _total, catch_up_recurring, _check_date, _clean_description, _get_visible_category, _money, _payment, _visible
 
 router = APIRouter(prefix="/finance/planning", tags=["planejamento"])
@@ -40,7 +41,7 @@ def own_card(db: Session, user: User, card_id: int):
 
 
 class BudgetInput(BaseModel):
-    amount: Decimal = Field(gt=0, le=999_999_999.99, decimal_places=2)
+    amount: Decimal = Field(gt=0, le=MAX_AMOUNT, decimal_places=2)
 
 
 class CycleInput(BaseModel):
@@ -51,7 +52,7 @@ class CycleInput(BaseModel):
 class InstallmentsInput(TransactionCreate):
     count: int = Field(ge=2, le=120)
     # Valor real cobrado em cada parcela. Ausente: divide o total sem juros.
-    installment_amount: Decimal | None = Field(default=None, gt=0, le=999_999_999.99, decimal_places=2)
+    installment_amount: Decimal | None = Field(default=None, gt=0, le=MAX_AMOUNT, decimal_places=2)
 
 
 @router.put("/budgets/{category_id}")
@@ -97,6 +98,7 @@ def add_installments(payload: InstallmentsInput, user: User = Depends(get_curren
     if category.type != "expense":
         raise HTTPException(400, "Escolha uma categoria de despesa.")
     card = _payment(db, user, payload.payment_method, payload.card_id)
+    account = resolve_account(db, user.id, payload.account_id)
     first = _check_date(payload.date or finance_today())
     _check_date(month_day(first, payload.count - 1, first.day))
     cycle = db.get(CardCycle, card.id) if card and payload.payment_method == "credit_card" else None
@@ -104,7 +106,7 @@ def add_installments(payload: InstallmentsInput, user: User = Depends(get_curren
         raise HTTPException(400, f"A primeira parcela deste cartão deve vencer no dia {cycle.due_day} (ou no último dia de um mês mais curto). Ajuste a data.")
     principal = int(_money(payload.amount) * 100)
     total = int(payload.installment_amount * 100) * payload.count if payload.installment_amount is not None else principal
-    if total < principal or total > 99_999_999_999:
+    if total < principal or -(-total // payload.count) > MAX_AMOUNT * 100:  # cada parcela cabe no INTEGER do banco
         raise HTTPException(400, "O total das parcelas precisa ser igual ou maior que o valor da compra e respeitar o limite de valor.")
     base, remainder = divmod(total, payload.count)
     if base < 1:
@@ -117,7 +119,7 @@ def add_installments(payload: InstallmentsInput, user: User = Depends(get_curren
         row = Transaction(user_id=user.id, description=f"{description} · Parcela {index + 1}/{payload.count}",
                           amount=Decimal(base + (1 if index < remainder else 0)) / 100,
                           date=month_day(first, index, first.day), time=payload.time, type="expense",
-                          category_id=category.id, payment_method=payload.payment_method, card=card, recurrence="none", status="pending")
+                          category_id=category.id, payment_method=payload.payment_method, card=card, account_id=account.id, recurrence="none", status="pending")
         db.add(row)
         db.flush()
         db.add(InstallmentEntry(transaction_id=row.id, number=index + 1, count=payload.count))
@@ -153,7 +155,7 @@ def planning(today: date, months: int = Query(default=6, ge=1, le=12), user: Use
     monthly = {month_day(today, n).strftime("%Y-%m"): {"income": Decimal(0), "expense": Decimal(0)} for n in range(months)}
     spent = {}
     invoices = {}
-    opening = Decimal(0)
+    opening = opening_balance(db, user.id)
     overdue = {"income": Decimal(0), "expense": Decimal(0)}
     for row, day, projected in rows:
         # Parcelas usam a data de vencimento informada; compras avulsas usam o ciclo do cartão.
@@ -192,8 +194,8 @@ def planning(today: date, months: int = Query(default=6, ge=1, le=12), user: Use
 
 class GoalInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    target: Decimal = Field(gt=0, le=999_999_999.99, decimal_places=2)
-    reserved: Decimal = Field(default=0, ge=0, le=999_999_999.99, decimal_places=2)
+    target: Decimal = Field(gt=0, le=MAX_AMOUNT, decimal_places=2)
+    reserved: Decimal = Field(default=0, ge=0, le=MAX_AMOUNT, decimal_places=2)
 
 
 def goal_output(row):
@@ -205,7 +207,7 @@ def overview(today: date, user: User = Depends(get_current_user), db: Session = 
     _check_date(today)
     goals = list(db.scalars(select(SavingsGoal).where(SavingsGoal.user_id == user.id).order_by(SavingsGoal.id)))
     reserved = sum((row.reserved for row in goals), Decimal(0))
-    balance = _total(db, user, "income", end=today) - _total(db, user, "expense", end=today)
+    balance = _total(db, user, "income", end=today) - _total(db, user, "expense", end=today) + opening_balance(db, user.id)
     totals = {"income": Decimal(0), "expense": Decimal(0)}
     for kind, amount in db.execute(select(Transaction.type, func.sum(Transaction.amount)).where(Transaction.user_id == user.id, Transaction.status == "pending").group_by(Transaction.type)):
         totals[kind] = amount
@@ -231,7 +233,7 @@ def write_goal(payload: GoalInput, user: User, db: Session, goal_id: int | None 
         raise HTTPException(404, "Meta não encontrada.")
     old = row.reserved if row else Decimal(0)
     reserved = db.scalar(select(func.sum(SavingsGoal.reserved)).where(SavingsGoal.user_id == user.id)) or Decimal(0)
-    balance = _total(db, user, "income", end=finance_today()) - _total(db, user, "expense", end=finance_today())
+    balance = _total(db, user, "income", end=finance_today()) - _total(db, user, "expense", end=finance_today()) + opening_balance(db, user.id)
     if payload.reserved > old and payload.reserved - old > balance - reserved:
         raise HTTPException(409, "Saldo livre insuficiente. Confirme seus recebimentos ou diminua o valor reservado.")
     if row is None:

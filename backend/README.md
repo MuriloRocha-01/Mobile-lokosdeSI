@@ -6,7 +6,8 @@ API FastAPI com SQLite (local) ou Postgres (hospedado), usada pelo aplicativo mo
 app/
   main.py          Criação do FastAPI, CORS, rota /health e registro dos routers
   config.py        Caminhos e variáveis de ambiente
-  database.py      Conexão, migrações aditivas e backup do SQLite
+  database.py      Conexão, migrações aditivas (SQLite e Postgres) e backup do SQLite
+  accounts.py      Contas financeiras: conta padrão, escolha da conta e saldo inicial
   models.py        Tabelas
   schemas.py       Contratos de entrada e saída
   auth.py          JWT, hash de senha e sessões renováveis
@@ -50,6 +51,10 @@ python -m pytest tests          # ou: python tests/test_mobile.py
 ```
 
 Os testes usam apenas banco temporário.
+
+## Contas financeiras
+
+Cada lançamento pertence a uma conta (`transactions.account_id`). Rotas: `GET/POST /finance/accounts`, `PUT/DELETE /finance/accounts/{id}`; `account_id` é opcional em `POST/PUT /finance/transactions` e nas parcelas (ausente = conta padrão, então apps antigos continuam funcionando) e filtra `GET /finance/transactions` e `GET /finance/summary`. O saldo geral é a soma dos saldos iniciais das contas mais os lançamentos realizados. A migração (`_migrate_accounts`) roda a cada inicialização, em SQLite e Postgres: acrescenta a coluna e cria a "Conta principal" (saldo inicial 0) de quem já tinha lançamentos, sem alterar nenhum saldo. Antes do primeiro deploy em produção, faça um backup do Postgres (o plano gratuito do Supabase não guarda backups restauráveis).
 
 ## Deploy
 

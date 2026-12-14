@@ -20,6 +20,7 @@ from .routers import (
     github_routes,
     notes_routes,
     projects_routes,
+    transfers_routes,
     updates_routes,
     voice_routes,
 )
@@ -70,6 +71,7 @@ app.include_router(notes_routes.router, dependencies=protected)
 app.include_router(agenda_routes.router, dependencies=protected)
 app.include_router(finance_routes.router, dependencies=protected)
 app.include_router(planning_routes.router, dependencies=protected)
+app.include_router(transfers_routes.router, dependencies=protected)
 app.include_router(profile_routes.router, dependencies=protected)
 app.include_router(projects_routes.router, dependencies=protected)
 app.include_router(github_routes.router, dependencies=protected)

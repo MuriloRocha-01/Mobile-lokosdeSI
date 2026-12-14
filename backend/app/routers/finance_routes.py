@@ -10,11 +10,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
+from ..accounts import default_account, opening_balance, resolve_account, transfer_movement
 from ..auth import get_current_user
 from ..database import begin_write, get_db
-from ..models import CATEGORY_ICONS, SkippedFinanceOccurrence, InstallmentEntry, FinanceCard, FinancialProfile, Transaction, TransactionCategory, User
+from ..models import CATEGORY_ICONS, FinanceAccount, FinanceTransfer, SkippedFinanceOccurrence, InstallmentEntry, FinanceCard, FinancialProfile, Transaction, TransactionCategory, User
 from ..recurrence import occurrences
 from ..schemas import (
+    AccountCreate,
+    AccountOut,
+    AccountUpdate,
     Cashflow,
     WidgetSnapshot,
     CardShare,
@@ -51,6 +55,11 @@ _TYPE_LABEL = {"income": "receita", "expense": "despesa"}
 
 
 # ---------------------------------------------------------------------------- utilidades
+
+
+def _cents(value: float) -> Decimal:
+    """Valor em reais com 2 casas (aceita zero e negativo, ao contrário de `_money`)."""
+    return Decimal(str(value)).quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
 def _money(value: float) -> Decimal:
@@ -176,6 +185,7 @@ def _materialize_due(db: Session, user: User) -> None:
                     category_id=anchor.category_id,
                     payment_method=anchor.payment_method,
                     card_id=anchor.card_id,
+                    account_id=anchor.account_id,
                     status="pending",
                     recurrence="none",
                     recurrence_parent_id=anchor.id,
@@ -273,9 +283,9 @@ def _payment(db: Session, user: User, method: str | None, card_id: int | None):
     return card
 
 
-def _filters(type=None, category_id=None, payment_method=None, card_id=None):
+def _filters(type=None, category_id=None, payment_method=None, card_id=None, account_id=None):
     conditions = []
-    for column, value in ((Transaction.type, type), (Transaction.category_id, category_id), (Transaction.payment_method, payment_method), (Transaction.card_id, card_id)):
+    for column, value in ((Transaction.type, type), (Transaction.category_id, category_id), (Transaction.payment_method, payment_method), (Transaction.card_id, card_id), (Transaction.account_id, account_id)):
         if value is not None:
             conditions.append(column == value)
     return conditions
@@ -303,6 +313,7 @@ def list_transactions(
     category_id: int | None = None,
     payment_method: PaymentMethod | None = None,
     card_id: int | None = None,
+    account_id: int | None = None,
     status: str | None = Query(default=None, pattern="^(pending|settled)$"),
     q: str | None = Query(default=None, max_length=100),
     limit: int = Query(default=50, ge=1, le=500),
@@ -324,7 +335,7 @@ def list_transactions(
         conditions.append(Transaction.type == type)
     if category_id is not None:
         conditions.append(Transaction.category_id == category_id)
-    conditions.extend(_filters(payment_method=payment_method, card_id=card_id))
+    conditions.extend(_filters(payment_method=payment_method, card_id=card_id, account_id=account_id))
     if q and q.strip():
         conditions.append(Transaction.description.contains(q.strip(), autoescape=True))
     total = db.scalar(select(func.count()).select_from(Transaction).where(*conditions)) or 0
@@ -340,6 +351,7 @@ def create_transaction(payload: TransactionCreate, user: User = Depends(get_curr
     when = _check_date(payload.date or finance_today())
     recurrence, until = _clean_recurrence(payload.recurrence, when, payload.recurrence_until)
     card = _payment(db, user, payload.payment_method, payload.card_id)
+    account = resolve_account(db, user.id, payload.account_id)
     status = payload.status or ("pending" if when > finance_today() or payload.payment_method == "credit_card" else "settled")
     transaction = Transaction(
         status=status,
@@ -347,6 +359,7 @@ def create_transaction(payload: TransactionCreate, user: User = Depends(get_curr
         time=payload.time,
         payment_method=payload.payment_method,
         card=card,
+        account_id=account.id,
         user_id=user.id,
         description=_clean_description(payload.description) or category.name,
         amount=_money(payload.amount),
@@ -393,6 +406,8 @@ def update_transaction(transaction_id: int, payload: TransactionUpdate, user: Us
         transaction.settled_at = finance_today() if payload.status == "settled" else None
     transaction.payment_method = method
     transaction.card = card
+    if payload.account_id is not None:
+        transaction.account_id = resolve_account(db, user.id, payload.account_id).id
     transaction.type = new_type
     transaction.category = category  # (e não só o category_id: a resposta precisa trazer a categoria NOVA)
     if {"recurrence", "recurrence_until"} & sent:
@@ -415,6 +430,130 @@ def delete_transaction(transaction_id: int, user: User = Depends(get_current_use
     # geradas por ela (viram transações avulsas, como se tivessem sido lançadas na mão).
     db.query(Transaction).filter(Transaction.recurrence_parent_id == transaction.id).update({"recurrence_parent_id": None})
     db.delete(transaction)
+    db.commit()
+    return Response(status_code=204)
+
+
+# ---------------------------------------------------------------------------- contas
+
+
+def _account_balances(db: Session, user: User) -> dict[int, Decimal]:
+    """Movimento de hoje de cada conta: receitas − despesas já realizadas ± transferências realizadas."""
+    movement: dict[int, Decimal] = {}
+    rows = db.execute(
+        select(Transaction.account_id, Transaction.type, func.sum(Transaction.amount))
+        .where(Transaction.user_id == user.id, Transaction.status == "settled", Transaction.financial_date <= finance_today(), Transaction.account_id.is_not(None))
+        .group_by(Transaction.account_id, Transaction.type)
+    )
+    for account_id, kind, total in rows:
+        movement[account_id] = movement.get(account_id, Decimal(0)) + (total if kind == "income" else -total)
+    for account_id, total in transfer_movement(db, user.id, finance_today()).items():
+        movement[account_id] = movement.get(account_id, Decimal(0)) + total
+    return movement
+
+
+def _account_out(account: FinanceAccount, movement: dict[int, Decimal]) -> AccountOut:
+    out = AccountOut.model_validate(account)
+    out.balance = float(account.opening_balance + movement.get(account.id, Decimal(0)))
+    return out
+
+
+def _get_own_account(db: Session, user: User, account_id: int) -> FinanceAccount:
+    account = db.scalar(select(FinanceAccount).where(FinanceAccount.id == account_id, FinanceAccount.user_id == user.id))
+    if account is None:
+        raise HTTPException(404, "Conta não encontrada.")
+    return account
+
+
+def _clean_account_text(value: str, label: str) -> str:
+    cleaned = " ".join(value.split())
+    if not cleaned and label == "nome":
+        raise HTTPException(400, "Informe o nome da conta.")
+    return cleaned
+
+
+def _account_name_is_free(db: Session, user: User, name: str, ignore_id: int | None = None) -> None:
+    query = select(FinanceAccount.id).where(FinanceAccount.user_id == user.id, func.lower(FinanceAccount.name) == name.lower())
+    if ignore_id is not None:
+        query = query.where(FinanceAccount.id != ignore_id)
+    if db.scalar(query) is not None:
+        raise HTTPException(409, f"Você já tem uma conta chamada “{name}”.")
+
+
+@router.get("/accounts", response_model=list[AccountOut])
+def list_accounts(include_archived: bool = False, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[AccountOut]:
+    """Suas contas com o saldo de hoje. Todo usuário tem pelo menos a conta padrão (criada aqui, se faltar)."""
+    default_account(db, user.id)
+    db.commit()
+    query = select(FinanceAccount).where(FinanceAccount.user_id == user.id).order_by(FinanceAccount.is_default.desc(), FinanceAccount.id)
+    if not include_archived:
+        query = query.where(FinanceAccount.archived.is_(False))
+    movement = _account_balances(db, user)
+    return [_account_out(account, movement) for account in db.scalars(query)]
+
+
+@router.post("/accounts", response_model=AccountOut, status_code=201)
+def create_account(payload: AccountCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> AccountOut:
+    name = _clean_account_text(payload.name, "nome")
+    _account_name_is_free(db, user, name)
+    default_account(db, user.id)  # a primeira conta que a pessoa cria não vira "a única": a padrão já existe
+    account = FinanceAccount(
+        user_id=user.id, name=name, kind=payload.kind, institution=_clean_account_text(payload.institution, "banco"),
+        color=payload.color, icon=payload.icon.strip() or "bank", opening_balance=_cents(payload.opening_balance),
+    )
+    db.add(account)
+    db.commit()
+    return _account_out(account, {})
+
+
+@router.put("/accounts/{account_id}", response_model=AccountOut)
+def update_account(account_id: int, payload: AccountUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> AccountOut:
+    """Atualização parcial. Tornar uma conta a padrão tira a marca da anterior; a padrão não pode ser arquivada."""
+    account = _get_own_account(db, user, account_id)
+    sent = payload.model_fields_set
+    if payload.name is not None:
+        name = _clean_account_text(payload.name, "nome")
+        _account_name_is_free(db, user, name, account.id)
+        account.name = name
+    if payload.kind is not None:
+        account.kind = payload.kind
+    if payload.institution is not None:
+        account.institution = _clean_account_text(payload.institution, "banco")
+    if payload.color is not None:
+        account.color = payload.color
+    if payload.icon is not None:
+        account.icon = payload.icon.strip() or "bank"
+    if payload.opening_balance is not None:
+        account.opening_balance = _cents(payload.opening_balance)
+    if "archived" in sent and payload.archived is not None:
+        if payload.archived and account.is_default:
+            raise HTTPException(409, "Escolha outra conta como padrão antes de arquivar esta.")
+        account.archived = payload.archived
+    if payload.is_default:
+        if account.archived:
+            raise HTTPException(400, "Uma conta arquivada não pode ser a padrão.")
+        if not account.is_default:
+            db.query(FinanceAccount).filter(FinanceAccount.user_id == user.id, FinanceAccount.is_default.is_(True)).update({"is_default": False})
+            db.flush()
+            account.is_default = True
+    elif payload.is_default is False and account.is_default:
+        raise HTTPException(409, "Para trocar a conta padrão, marque outra conta como padrão.")
+    db.commit()
+    return _account_out(account, _account_balances(db, user))
+
+
+@router.delete("/accounts/{account_id}", status_code=204)
+def delete_account(account_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Response:
+    """Só apaga conta sem lançamentos; as demais devem ser arquivadas (o histórico precisa continuar)."""
+    account = _get_own_account(db, user, account_id)
+    if account.is_default:
+        raise HTTPException(409, "A conta padrão não pode ser apagada. Marque outra como padrão antes.")
+    used = db.scalar(select(func.count()).select_from(Transaction).where(Transaction.account_id == account.id)) or db.scalar(
+        select(func.count()).select_from(FinanceTransfer).where((FinanceTransfer.from_account_id == account.id) | (FinanceTransfer.to_account_id == account.id))
+    )
+    if used:
+        raise HTTPException(409, "Essa conta tem lançamentos ou transferências. Arquive-a para escondê-la sem perder o histórico.")
+    db.delete(account)
     db.commit()
     return Response(status_code=204)
 
@@ -478,6 +617,7 @@ def summary(
     cycle: bool = False,
     today: date | None = None,
     card_id: int | None = None,
+    account_id: int | None = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     _: None = Depends(catch_up_recurring),
@@ -491,7 +631,7 @@ def summary(
         profile = db.get(FinancialProfile, user.id)
         start, end = _cycle_range(_check_date(today or finance_today()), profile.cycle_day if profile else 1)
         prev_start, prev_end = _cycle_range(start - timedelta(days=1), profile.cycle_day if profile else 1)
-    filters = _filters(card_id=card_id)
+    filters = _filters(card_id=card_id, account_id=account_id)
     per_day = _per_day(db, user, start, end, filters)
     income = sum((d["income"] for d in per_day.values()), Decimal(0))
     expense = sum((d["expense"] for d in per_day.values()), Decimal(0))
@@ -503,6 +643,13 @@ def summary(
     # Saldo acumulado: tudo o que já entrou menos tudo o que já saiu, até o fim do mês (e até o fim do anterior).
     balance = _total(db, user, "income", end=end, filters=filters) - _total(db, user, "expense", end=end, filters=filters)
     prev_balance = _total(db, user, "income", end=prev_end, filters=filters) - _total(db, user, "expense", end=prev_end, filters=filters)
+    if card_id is None:  # o saldo inicial das contas faz parte do saldo (não de um filtro por cartão)
+        opening = opening_balance(db, user.id, account_id)
+        balance += opening
+        prev_balance += opening
+        if account_id is not None:  # numa conta só, o que entrou e saiu por transferência conta (no total, se anula)
+            balance += transfer_movement(db, user.id, end).get(account_id, Decimal(0))
+            prev_balance += transfer_movement(db, user.id, prev_end).get(account_id, Decimal(0))
 
     shares = db.execute(
         select(TransactionCategory.id, TransactionCategory.name, TransactionCategory.icon, TransactionCategory.color, func.sum(Transaction.amount).label("total"))
@@ -588,4 +735,4 @@ def widget_snapshot(today: date, user: User = Depends(get_current_user), db: Ses
     start = today.replace(day=1)
     end = today.replace(day=calendar.monthrange(today.year, today.month)[1])
     recent = list(db.scalars(select(Transaction).where(Transaction.user_id == user.id, Transaction.status == "settled", Transaction.type == 'expense', Transaction.financial_date >= start, Transaction.financial_date <= today).order_by(Transaction.financial_date.desc(), Transaction.time.desc().nullslast(), Transaction.id.desc()).limit(5)))
-    return WidgetSnapshot(month=today.strftime('%Y-%m'), balance=float(_total(db,user,'income',end=today)-_total(db,user,'expense',end=today)), income=float(_total(db,user,'income',start,today)), expense=float(_total(db,user,'expense',start,today)), recent=[TransactionOut.model_validate(t) for t in recent], days=_flow(_per_day(db,user,start,end),start,end))
+    return WidgetSnapshot(month=today.strftime('%Y-%m'), balance=float(_total(db,user,'income',end=today)-_total(db,user,'expense',end=today)+opening_balance(db,user.id)), income=float(_total(db,user,'income',start,today)), expense=float(_total(db,user,'expense',start,today)), recent=[TransactionOut.model_validate(t) for t in recent], days=_flow(_per_day(db,user,start,end),start,end))

@@ -357,6 +357,48 @@ class ProfileOut(BaseModel):
 
 TransactionType = Literal["income", "expense"]
 _HEX_COLOR = r"^#[0-9a-fA-F]{6}$"
+AccountKind = Literal["checking", "savings", "cash", "wallet", "investment"]
+# Os valores são guardados em CENTAVOS num INTEGER de 32 bits (Postgres): cabe até ~R$ 21,4 milhões. Este é o teto
+# aceito pela API em qualquer valor em reais (lançamento, parcela, meta, saldo inicial, transferência).
+MAX_AMOUNT = 20_000_000
+_BALANCE_LIMIT = MAX_AMOUNT
+
+
+class AccountCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    kind: AccountKind = "checking"
+    institution: str = Field(default="", max_length=60)
+    color: str = Field(default="#6250D9", pattern=_HEX_COLOR)
+    icon: str = Field(default="bank", max_length=30)
+    # Quanto já havia na conta antes do primeiro lançamento (pode ser negativo: cheque especial).
+    opening_balance: float = Field(default=0, ge=-_BALANCE_LIMIT, le=_BALANCE_LIMIT)
+
+
+class AccountUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    kind: AccountKind | None = None
+    institution: str | None = Field(default=None, max_length=60)
+    color: str | None = Field(default=None, pattern=_HEX_COLOR)
+    icon: str | None = Field(default=None, max_length=30)
+    opening_balance: float | None = Field(default=None, ge=-_BALANCE_LIMIT, le=_BALANCE_LIMIT)
+    is_default: bool | None = None
+    archived: bool | None = None
+
+
+class AccountOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    kind: AccountKind
+    institution: str
+    color: str
+    icon: str
+    opening_balance: float
+    is_default: bool
+    archived: bool
+    balance: float = 0  # saldo de hoje: inicial + receitas − despesas realizadas
+    created_at: UtcDatetime
 
 
 class CategoryOut(BaseModel):
@@ -401,6 +443,7 @@ class TransactionOut(BaseModel):
     payment_method: PaymentMethod | None = None
     card_id: int | None = None
     card: CardOut | None = None
+    account_id: int | None = None
     created_at: UtcDatetime
     recurrence: TransactionRecurrence = "none"
     recurrence_until: date_type | None = None
@@ -413,12 +456,13 @@ class TransactionCreate(BaseModel):
     time: str | None = Field(default=None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
     # Vazio = usa o nome da categoria (no celular o motivo costuma bastar).
     description: str = ""
-    amount: float = Field(gt=0, le=999_999_999.99)
+    amount: float = Field(gt=0, le=MAX_AMOUNT)
     date: date_type | None = None  # vazio = hoje
     type: TransactionType
     category_id: int
     payment_method: PaymentMethod | None = None
     card_id: int | None = None
+    account_id: int | None = None  # vazio = conta padrão
     # "monthly"/"yearly" faz desta transação a âncora de uma série (ver GET /finance/transactions).
     recurrence: TransactionRecurrence = "none"
     recurrence_until: date_type | None = None  # vazio = sem fim
@@ -429,13 +473,49 @@ class TransactionUpdate(BaseModel):
     time: str | None = Field(default=None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
     payment_method: PaymentMethod | None = None
     card_id: int | None = None
+    account_id: int | None = None
     description: str | None = None
-    amount: float | None = Field(default=None, gt=0, le=999_999_999.99)
+    amount: float | None = Field(default=None, gt=0, le=MAX_AMOUNT)
     date: date_type | None = None
     type: TransactionType | None = None
     category_id: int | None = None
     recurrence: TransactionRecurrence | None = None
     recurrence_until: date_type | None = None  # enviar null tira o fim da repetição
+
+
+class TransferCreate(BaseModel):
+    from_account_id: int
+    to_account_id: int
+    amount: float = Field(gt=0, le=_BALANCE_LIMIT)
+    date: date_type | None = None  # vazio = hoje
+    time: str | None = Field(default=None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    description: str = Field(default="", max_length=200)
+    status: Literal["pending", "settled"] | None = None
+
+
+class TransferUpdate(BaseModel):
+    from_account_id: int | None = None
+    to_account_id: int | None = None
+    amount: float | None = Field(default=None, gt=0, le=_BALANCE_LIMIT)
+    date: date_type | None = None
+    time: str | None = Field(default=None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    description: str | None = Field(default=None, max_length=200)
+    status: Literal["pending", "settled"] | None = None
+
+
+class TransferOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    from_account_id: int
+    to_account_id: int
+    amount: float
+    date: date_type
+    time: str | None = None
+    description: str
+    status: Literal["pending", "settled"]
+    settled_at: date_type | None = None
+    created_at: UtcDatetime
 
 
 class TransactionPage(BaseModel):

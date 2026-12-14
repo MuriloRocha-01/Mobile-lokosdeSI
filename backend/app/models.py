@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy.ext.hybrid import hybrid_property
-from sqlalchemy import false, func, Boolean, Column, Date, DateTime, ForeignKey, Integer, String, Table, Text, text
+from sqlalchemy import false, func, Boolean, Column, Date, DateTime, ForeignKey, Index, Integer, String, Table, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
@@ -227,6 +227,9 @@ class Transaction(Base):
 
     payment_method: Mapped[str | None] = mapped_column(String(20), default=None)
     card_id: Mapped[int | None] = mapped_column(ForeignKey("finance_cards.id"), index=True, default=None)
+    # Conta onde o dinheiro entra/sai. Vazio só em linhas antigas que ainda não passaram pela migração (a API
+    # sempre grava a conta; sem `account_id` no pedido, usa a conta padrão do usuário).
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("finance_accounts.id", ondelete="SET NULL"), index=True, default=None)
     status: Mapped[str] = mapped_column(String(10), default="settled", server_default=text("'settled'"))
     settled_at: Mapped[date_type | None] = mapped_column(Date, default=None)
 
@@ -297,6 +300,59 @@ class FinanceCard(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(60))
     last_four: Mapped[str] = mapped_column(String(4), default="")
+
+
+ACCOUNT_KINDS = ("checking", "savings", "cash", "wallet", "investment")
+
+
+class FinanceAccount(Base):
+    """Onde o dinheiro está guardado (conta no Nubank, Itaú, dinheiro vivo...). O saldo é o inicial + os lançamentos."""
+
+    __tablename__ = "finance_accounts"
+    __table_args__ = (
+        # No máximo UMA conta padrão por usuário (duas requisições simultâneas não criam duas).
+        Index("uq_finance_accounts_default", "user_id", unique=True, sqlite_where=text("is_default"), postgresql_where=text("is_default")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    kind: Mapped[str] = mapped_column(String(15), default="checking", server_default=text("'checking'"))
+    institution: Mapped[str] = mapped_column(String(60), default="", server_default=text("''"))
+    color: Mapped[str] = mapped_column(String(9), default="#6250D9")
+    icon: Mapped[str] = mapped_column(String(30), default="bank")
+    opening_balance: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Arquivada: some das escolhas, mas o histórico e o saldo continuam (uma conta com lançamentos não se apaga).
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class FinanceTransfer(Base):
+    """Dinheiro que muda de uma conta sua para outra (um Pix entre contas). Não é receita nem despesa."""
+
+    __tablename__ = "finance_transfers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    from_account_id: Mapped[int] = mapped_column(ForeignKey("finance_accounts.id"), index=True)
+    to_account_id: Mapped[int] = mapped_column(ForeignKey("finance_accounts.id"), index=True)
+    amount: Mapped[Decimal] = mapped_column(Money)
+    date: Mapped[date_type] = mapped_column(Date, index=True)
+    time: Mapped[str | None] = mapped_column(String(5), default=None)
+    description: Mapped[str] = mapped_column(String(200), default="")
+    # Igual aos lançamentos: pendente (agendada) não mexe nos saldos; realizada, sim.
+    status: Mapped[str] = mapped_column(String(10), default="settled", server_default=text("'settled'"))
+    settled_at: Mapped[date_type | None] = mapped_column(Date, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    @hybrid_property
+    def financial_date(self):
+        return self.settled_at or self.date
+
+    @financial_date.expression
+    def financial_date(cls):
+        return func.coalesce(cls.settled_at, cls.date)
 
 
 class CategoryBudget(Base):
