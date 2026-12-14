@@ -1,8 +1,8 @@
 import os
 from pathlib import Path
 
-# Dados em nuvem: o banco é o Postgres (DATABASE_URL) e os arquivos ficam no Supabase Storage
-# (ver blobs.py). Nada depende de um HD ou de uma pasta fixa do computador.
+# Dados em nuvem: o banco é o Postgres (DATABASE_URL) e as atualizações do app ficam no Supabase Storage (blobs.py).
+# Nada depende de um HD ou de uma pasta fixa do computador.
 #
 # DATABASE_FILE só vale como reserva para desenvolvimento/testes, quando DATABASE_URL não existe:
 # sem ela e sem DATABASE_FILE, o SQLite vai para a pasta do app no SSD do usuário.
@@ -33,20 +33,10 @@ SECRETS_KEY_FILE = Path(
     os.environ.get("SECRETS_KEY_FILE", _LOCAL_APPDATA / "MinhaNuvem" / "secrets.key")
 ).resolve()
 
-# Espaço das contas convidadas: os anexos e imagens ficam no armazenamento em nuvem (blobs.py).
-# Limite de espaço de cada convidado (para um amigo não encher o armazenamento). Variável: GUEST_QUOTA_GB.
-GUEST_QUOTA_BYTES = int(float(os.environ.get("GUEST_QUOTA_GB", "10")) * 1024**3)
-
 # Onde o servidor escuta. O padrão (só este computador) é o mais seguro: para outros PCs chegarem
 # nele use o Tailscale ("tailscale serve"), que o publica só para a sua rede privada, com HTTPS.
 API_HOST = os.environ.get("API_HOST", "127.0.0.1")
 API_PORT = int(os.environ.get("API_PORT", "8000"))
 
-# Atualizações do app (instalador, latest.yml, APK e mobile.json) ficam no armazenamento em nuvem, em updates/<arquivo>.
-
 # API do GitHub. Só muda em testes (um servidor de mentira local); o token só é enviado para cá.
 GITHUB_API_URL = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
-
-# Só para trazer os dados de um PC para um servidor novo (ver migrate_routes.py): sem esta variável
-# configurada, a rota de migração nem é registrada. Tire-a do servidor depois de usar uma vez.
-MIGRATION_TOKEN = os.environ.get("MIGRATION_TOKEN", "")

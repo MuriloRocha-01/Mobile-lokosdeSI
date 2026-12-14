@@ -110,18 +110,6 @@ class NoteUpdate(BaseModel):
     agenda_ids: list[int] | None = None  # substitui TODOS os vínculos com a agenda
 
 
-class AttachmentOut(BaseModel):
-    """Um anexo (foto ou PDF) de uma nota."""
-
-    id: int
-    file_name: str
-    file_type: Literal["image", "pdf"]
-    size: int
-    created_at: UtcDatetime
-    url: str  # caminho da API que devolve o arquivo (precisa do token de login)
-    markdown: str  # como o anexo fica dentro do texto da nota
-
-
 # ---------------------------------------------------------------- Agenda Pessoal
 
 
@@ -206,7 +194,6 @@ class ProjectSummary(BaseModel):
     repository_url: str
     updated_at: UtcDatetime
     log_count: int = 0
-    image_count: int = 0
 
 
 class ProjectOut(ProjectSummary):
@@ -241,16 +228,6 @@ class LogOut(BaseModel):
 class LogCreate(BaseModel):
     description: str
     date: date_type | None = None  # sem data = hoje
-
-
-class ImageOut(BaseModel):
-    id: int
-    name: str
-    content_type: str
-    size: int
-    created_at: UtcDatetime
-    url: str  # caminho local da API que devolve o arquivo (precisa do token de login)
-    markdown: str  # pronto para colar na documentação: ![nome](url)
 
 
 # ---------------------------------------------------------------- Integração com o GitHub
@@ -330,9 +307,6 @@ class GuestOut(BaseModel):
     email: str
     is_admin: bool
     created_at: UtcDatetime
-    storage_bytes: int | None = None  # espaço usado na pasta do convidado
-    storage_limit: int | None = None  # limite por convidado
-    folder: str | None = None  # não usado: os arquivos ficam no armazenamento em nuvem
 
 
 # ------------------------------------------------------------------------- finanças

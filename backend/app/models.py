@@ -15,7 +15,6 @@ PROJECT_STATUSES = ("em_desenvolvimento", "pausado", "concluido")
 # Agenda pessoal.
 AGENDA_TYPES = ("tarefa", "evento", "compromisso")
 AGENDA_STATUSES = ("pendente", "concluido", "cancelado")
-ATTACHMENT_TYPES = ("image", "pdf")
 
 # Finanças.
 TRANSACTION_TYPES = ("income", "expense")
@@ -112,28 +111,6 @@ class Note(Base):
     agenda_items: Mapped[list[AgendaItem]] = relationship(
         secondary=note_agenda_link, back_populates="notes", lazy="selectin", order_by="AgendaItem.date"
     )
-    attachments: Mapped[list["Attachment"]] = relationship(
-        back_populates="note", cascade="all, delete-orphan", passive_deletes=True, order_by="Attachment.id"
-    )
-
-
-class Attachment(Base):
-    """Foto ou PDF anexado a uma nota. O arquivo fica no armazenamento em nuvem, em notes/<file_path>."""
-
-    __tablename__ = "attachments"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    note_id: Mapped[int] = mapped_column(ForeignKey("notes.id", ondelete="CASCADE"), index=True)
-    file_path: Mapped[str] = mapped_column(String(300))  # "<id da nota>/<nome gerado>"; chave na nuvem: notes/<file_path>
-    file_type: Mapped[str] = mapped_column(String(10))  # image | pdf
-    file_name: Mapped[str] = mapped_column(String(200))  # o nome original, para mostrar
-    content_type: Mapped[str] = mapped_column(String(50))
-    size: Mapped[int] = mapped_column(Integer)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-
-    note: Mapped[Note] = relationship(back_populates="attachments")
-
-
 class Project(Base):
     """Um aplicativo/sistema documentado no Hub de Projetos."""
 
@@ -148,7 +125,7 @@ class Project(Base):
     repository_url: Mapped[str] = mapped_column(String(300), default="")
     content: Mapped[str] = mapped_column(Text, default="")  # a documentação principal, em Markdown
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    # Muda ao editar o projeto, adicionar/apagar um registro do changelog ou uma imagem.
+    # Muda ao editar o projeto, adicionar/apagar um registro do changelog 
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
 
 
@@ -161,20 +138,6 @@ class ProjectLog(Base):
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     date: Mapped[date_type] = mapped_column(Date, index=True)  # o dia em que a alteração foi feita
     description: Mapped[str] = mapped_column(String(1000))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-
-
-class ProjectImage(Base):
-    """Print de tela de um projeto. O arquivo fica no armazenamento em nuvem, em projects/<project_id>/<stored_name>."""
-
-    __tablename__ = "project_images"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
-    stored_name: Mapped[str] = mapped_column(String(64), unique=True)  # nome gerado (uuid + extensão)
-    original_name: Mapped[str] = mapped_column(String(200))
-    content_type: Mapped[str] = mapped_column(String(50))
-    size: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 

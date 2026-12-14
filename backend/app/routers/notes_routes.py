@@ -1,17 +1,13 @@
-import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import quota
 from ..auth import get_current_user
-from ..blobs import BlobError, get_store
 from ..database import get_db
 from ..models import AgendaItem, Note, User
 from ..schemas import NoteCreate, NoteOut, NoteUpdate
-from ..storage import note_key, note_prefix
 
 router = APIRouter(prefix="/notes", tags=["notas"])
 
@@ -21,9 +17,6 @@ MAX_TAGS = 20
 MAX_TAG_LENGTH = 40
 MAX_AGENDA_LINKS = 50  # itens da agenda ligados a uma mesma nota
 
-# Um anexo que saiu do texto da nota só é apagado depois deste tempo (dá margem para desfazer com Ctrl+Z).
-UNUSED_ATTACHMENT_GRACE = timedelta(minutes=10)
-_ATTACHMENT_REF = re.compile(r"/notes/(\d+)/attachments/(\d+)/file")
 
 
 def _clean_title(title: str) -> str:
@@ -77,32 +70,6 @@ def _get_owned(db: Session, user: User, note_id: int) -> Note:
     return note
 
 
-def _aware(value: datetime) -> datetime:
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
-
-
-def _discard(key: str, prefix: bool = False) -> None:
-    """Apaga arquivo(s) do armazenamento; se ele estiver fora do ar, o registro já foi tratado e sobra só o arquivo."""
-    try:
-        get_store().delete_prefix(key) if prefix else get_store().delete(key)
-    except BlobError:
-        pass
-
-
-def _drop_unused_attachments(note: Note, db: Session, user: User) -> None:
-    """Apaga os anexos que a nota não usa mais (foram tirados do texto), com uma margem para desfazer."""
-    used = {int(attachment) for note_id, attachment in _ATTACHMENT_REF.findall(note.content) if int(note_id) == note.id}
-    cutoff = datetime.now(timezone.utc) - UNUSED_ATTACHMENT_GRACE
-    removed = False
-    for attachment in list(note.attachments):
-        if attachment.id not in used and _aware(attachment.created_at) < cutoff:
-            _discard(note_key(attachment.file_path))
-            db.delete(attachment)
-            removed = True
-    if removed:
-        quota.forget(user.id)
-
-
 @router.get("", response_model=list[NoteOut])
 def list_notes(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[Note]:
     """Todas as suas notas, da mais recente para a mais antiga (já com os itens da agenda ligados)."""
@@ -146,7 +113,6 @@ def update_note(
         note.title = _clean_title(payload.title)
     if payload.content is not None:
         note.content = _clean_content(payload.content)
-        _drop_unused_attachments(note, db, user)
     if payload.tags is not None:
         note.tags = _clean_tags(payload.tags)
     if payload.agenda_ids is not None:
@@ -162,10 +128,8 @@ def delete_note(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Response:
-    """Exclui a nota, os vínculos com a agenda e os anexos (inclusive os arquivos na nuvem)."""
+    """Exclui a nota e os vínculos com a agenda."""
     note = _get_owned(db, user, note_id)
-    db.delete(note)  # o banco apaga vínculos e anexos em cascata (ON DELETE CASCADE)
+    db.delete(note)  # o banco apaga os vínculos em cascata (ON DELETE CASCADE)
     db.commit()
-    _discard(note_prefix(note_id), prefix=True)
-    quota.forget(user.id)
     return Response(status_code=204)

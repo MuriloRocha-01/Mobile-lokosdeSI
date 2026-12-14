@@ -1,4 +1,4 @@
-"""Arquivos na nuvem: anexos, imagens de projetos e atualizações, sem disco nem rede (armazenamento em memória)."""
+"""Arquivos na nuvem: só as atualizações do app (última versão), sem disco nem rede (armazenamento em memória)."""
 import json
 import os
 import sys
@@ -17,55 +17,25 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from app import blobs
 from app.database import init_db, engine
-from app.routers import auth_routes, note_attachments_routes, notes_routes, projects_routes, updates_routes
+from app.routers import updates_routes
 
 app = FastAPI()
-for router in (auth_routes.router, notes_routes.router, note_attachments_routes.router, projects_routes.router, updates_routes.router):
-    app.include_router(router)
+app.include_router(updates_routes.router)
 init_db()
 client = TestClient(app)
-
-PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 64
-
-
-def login(email):
-    r = client.post('/auth/register', json={'name': email, 'email': email, 'password': 'Test-only-123'})
-    assert r.status_code == 201, r.text
-    return {'Authorization': 'Bearer ' + r.json()['access_token']}
-
 
 class StorageTests(unittest.TestCase):
     def setUp(self):
         blobs.reset_store(blobs.MemoryStore())
         self.store = blobs.get_store()
 
-    def test_note_attachment_roundtrip(self):
-        a, b = login('a@storage.test'), login('b@storage.test')
-        note = client.post('/notes', headers=a, json={'title': 't'}).json()
-        r = client.post(f"/notes/{note['id']}/attachments", headers=a, files={'file': ('foto.png', PNG, 'image/png')})
-        self.assertEqual(r.status_code, 201, r.text)
-        att = r.json()
-        self.assertEqual(att['size'], len(PNG))
-        got = client.get(att['url'], headers=a)
-        self.assertEqual((got.status_code, got.content, got.headers['content-type']), (200, PNG, 'image/png'))
-        self.assertEqual(client.get(att['url'], headers=b).status_code, 404)
-        self.assertEqual(client.get(att['url']).status_code, 401)
-        self.assertEqual(client.post(f"/notes/{note['id']}/attachments", headers=a, files={'file': ('x.txt', b'oi', 'text/plain')}).status_code, 400)
-        self.assertTrue(self.store.get(f"notes/{note['id']}/") is None)
-        self.assertEqual(client.delete(f"/notes/{note['id']}", headers=a).status_code, 204)
-        self.assertEqual(len(self.store._items), 0)  # a nota some e leva os arquivos junto
-
-    def test_project_image_roundtrip(self):
-        a = login('c@storage.test')
-        project = client.post('/projects', headers=a, json={'name': 'p'}).json()
-        r = client.post(f"/projects/{project['id']}/images", headers=a, files={'file': ('print.png', PNG, 'image/png')})
-        self.assertEqual(r.status_code, 201, r.text)
-        image = r.json()
-        got = client.get(f"/projects/{project['id']}/images/{image['id']}/file", headers=a)
-        self.assertEqual((got.status_code, got.content), (200, PNG))
-        self.assertEqual(client.delete(f"/projects/{project['id']}/images/{image['id']}", headers=a).status_code, 204)
-        self.assertEqual(len(self.store._items), 0)
-        self.assertEqual(client.get(f"/projects/{project['id']}/images/{image['id']}/file", headers=a).status_code, 404)
+    def test_storage_failure_is_503(self):
+        class Broken(blobs.MemoryStore):
+            def get(self, *args):
+                raise blobs.BlobError('fora do ar')
+        blobs.reset_store(Broken())
+        self.assertEqual(client.get('/updates/mobile/manifest').status_code, 503)
+        self.assertEqual(client.get('/updates/latest.yml').status_code, 503)
 
     def test_updates_served_from_storage(self):
         self.assertIsNone(client.get('/updates/mobile/manifest').json())
@@ -77,31 +47,6 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(client.get('/updates/mobile-4.apk').content, b'apk')
         self.assertEqual(client.get('/updates/nada.exe').status_code, 404)
         self.assertEqual(client.get('/updates/..').status_code in (400, 404), True)
-
-    def test_storage_failure_is_503(self):
-        class Broken(blobs.MemoryStore):
-            def put(self, *args):
-                raise blobs.BlobError('fora do ar')
-        blobs.reset_store(Broken())
-        a = login('d@storage.test')
-        note = client.post('/notes', headers=a, json={'title': 't'}).json()
-        r = client.post(f"/notes/{note['id']}/attachments", headers=a, files={'file': ('f.png', PNG, 'image/png')})
-        self.assertEqual(r.status_code, 503)
-
-
-class HealthTests(unittest.TestCase):
-    def test_health_db_queries_the_database(self):
-        from app.main import app as main_app
-        probe = TestClient(main_app)
-        self.assertEqual(probe.get('/health').json(), {'status': 'ok'})
-        self.assertEqual(probe.get('/health/db').json(), {'status': 'ok', 'database': 'ok', 'engine': 'sqlite'})  # os testes usam SQLite
-
-    def test_health_db_reports_failure(self):
-        from unittest.mock import patch
-        from app.main import app as main_app
-        with patch('app.main.engine.connect', side_effect=RuntimeError('fora do ar')):
-            self.assertEqual(TestClient(main_app).get('/health/db').status_code, 503)
-
 
 class SupabaseStoreTests(unittest.TestCase):
     """O cliente REST do Supabase, contra um servidor de mentira (httpx.MockTransport)."""

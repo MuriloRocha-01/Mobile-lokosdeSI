@@ -1,6 +1,6 @@
-"""Atualizações do app desktop: serve o instalador mais novo (.exe), o .blockmap e o latest.yml que
-o electron-updater busca sozinho (ver main.ts, no Electron). O publish-update.ps1 (raiz do projeto)
-envia esses arquivos para o armazenamento em nuvem (updates/<arquivo>) depois de cada build — o backend só os serve, nunca os gera.
+"""Atualizações do app: serve SÓ A ÚLTIMA VERSÃO (instalador .exe, .blockmap, latest.yml e o .apk do celular com o
+mobile.json), guardada no armazenamento em nuvem em updates/<arquivo>. Quem publica (publish-update.ps1) apaga os
+arquivos da versão anterior; o backend só serve o que estiver lá, nunca gera nem recebe arquivos.
 
 Sem login: o app confere isso antes mesmo de alguém estar logado (é a primeira coisa que ele faz ao
 abrir), e são só binários do instalador — nada sensível. Continua só na rede privada (Tailscale) de
@@ -15,9 +15,12 @@ from fastapi import APIRouter, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 
 from ..blobs import BlobError, get_store
-from ..storage import update_key
 
 router = APIRouter(prefix="/updates", tags=["atualizações"])
+
+def update_key(name: str) -> str:
+    return f"updates/{name}"
+
 
 _MEDIA_TYPES = {".yml": "text/yaml", ".yaml": "text/yaml", ".exe": "application/octet-stream", ".blockmap": "application/octet-stream"}
 

@@ -17,13 +17,11 @@ from .routers import (
     planning_routes,
     profile_routes,
     github_routes,
-    note_attachments_routes,
     notes_routes,
     projects_routes,
     updates_routes,
     voice_routes,
 )
-from .config import MIGRATION_TOKEN
 
 
 class _HideStreamToken(logging.Filter):
@@ -67,7 +65,6 @@ protected = [Depends(get_current_user)]
 # Só o dono do servidor: contas de convidados.
 admin_only = [Depends(require_admin)]
 app.include_router(notes_routes.router, dependencies=protected)
-app.include_router(note_attachments_routes.router, dependencies=protected)
 app.include_router(agenda_routes.router, dependencies=protected)
 app.include_router(finance_routes.router, dependencies=protected)
 app.include_router(planning_routes.router, dependencies=protected)
@@ -82,12 +79,6 @@ app.include_router(admin_routes.router, dependencies=admin_only)
 app.include_router(voice_routes.router)
 # Sem login: é a primeira coisa que o app confere ao abrir (antes de a pessoa ter um token) — ver updates_routes.py.
 app.include_router(updates_routes.router)
-# Uso único, ao hospedar num servidor novo: só existe se MIGRATION_TOKEN estiver configurado (ver
-# migrate_routes.py). A própria rota confere o token dela, sem precisar de um login já existente.
-if MIGRATION_TOKEN:
-    from .routers import migrate_routes
-
-    app.include_router(migrate_routes.router)
 
 
 @app.get("/health")

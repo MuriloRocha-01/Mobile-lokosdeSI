@@ -204,6 +204,8 @@ Esta versão requer um novo APK (novos módulos nativos). Instale primeiro o bui
 
 Para lançamentos seguintes, aumente version/versionCode no app.json, gere o APK com o mesmo perfil e assinatura e publique no armazenamento em nuvem do servidor (bucket `lokos-files`, pasta `updates/`): envie o `.apk` e um `mobile.json` com `version`, `build_number`, `min_build_number`, `android_apk` (nome do arquivo), `md5` (do APK) e `notes`.
 
+Guarde só a última versão: ao publicar um APK novo, apague do bucket `lokos-files/updates/` o `.apk` da versão anterior e sobrescreva o `mobile.json`. O plano gratuito do Supabase aceita arquivos de até 50 MB.
+
 Por padrão MinimumBuild é o build publicado: versões anteriores ficam bloqueadas ao consultar /updates/mobile/manifest. O app baixa automaticamente via HTTPS, verifica MD5 contra corrupção e pede a confirmação de instalação do Android. O sistema pode exigir autorização para instalar apps desta origem. Nunca desinstale o aplicativo para atualizar. O APK deve manter a assinatura e o identificador originais.
 
 Uma exigência já recebida fica guardada e continua bloqueando offline. Sem conexão, não é possível descobrir uma exigência ainda não recebida. A verificação está desativada no Expo Go/desenvolvimento e web; o fluxo APK é exclusivo de Android. Para distribuição pela Play Store, substituir esse instalador pelo fluxo da loja.

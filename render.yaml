@@ -16,7 +16,7 @@ services:
       # Sem DATABASE_URL o back-end cai no SQLite, que e apagado a cada reinicio no plano free.
       - key: DATABASE_URL
         sync: false
-      # Arquivos (anexos de notas, imagens de projetos, atualizacoes) ficam no Supabase Storage, nao no disco do host.
+      # Atualizacoes do app (so a ultima versao) ficam no Supabase Storage, nao no disco do host.
       # Crie um bucket PRIVADO (padrao: lokos-files) e cole aqui a URL do projeto e a chave service_role.
       - key: SUPABASE_URL
         sync: false

@@ -1,20 +1,14 @@
 import re
-import uuid
 from datetime import date, datetime, timezone
-from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
-from fastapi.concurrency import run_in_threadpool
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import quota
 from ..auth import get_current_user
-from ..blobs import BlobError, get_store
 from ..database import get_db
-from ..models import Project, ProjectImage, ProjectLog, User
+from ..models import Project, ProjectLog, User
 from ..schemas import (
-    ImageOut,
     LogCreate,
     LogOut,
     ProjectCreate,
@@ -22,7 +16,6 @@ from ..schemas import (
     ProjectSummary,
     ProjectUpdate,
 )
-from ..storage import project_key, project_prefix, read_upload
 
 router = APIRouter(prefix="/projects", tags=["projetos"])
 
@@ -30,27 +23,6 @@ MAX_NAME_LENGTH = 120
 MAX_REPOSITORY_LENGTH = 300
 MAX_CONTENT_LENGTH = 1_000_000  # caracteres de documentação por projeto
 MAX_LOG_LENGTH = 1000
-MAX_IMAGE_BYTES = 10 * 1024 * 1024
-MAX_IMAGES_PER_PROJECT = 100
-CHUNK_SIZE = 1024 * 1024
-
-# Formatos aceitos, reconhecidos pelo CONTEÚDO do arquivo (o nome/tipo enviado pode mentir).
-# SVG fica de fora de propósito: pode carregar scripts.
-_IMAGE_TYPES = (
-    (b"\x89PNG\r\n\x1a\n", "image/png", ".png"),
-    (b"\xff\xd8\xff", "image/jpeg", ".jpg"),
-    (b"GIF87a", "image/gif", ".gif"),
-    (b"GIF89a", "image/gif", ".gif"),
-)
-
-
-def _detect_image(head: bytes) -> tuple[str, str] | None:
-    for magic, content_type, extension in _IMAGE_TYPES:
-        if head.startswith(magic):
-            return content_type, extension
-    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
-        return "image/webp", ".webp"
-    return None
 
 
 def _now() -> datetime:
@@ -92,26 +64,17 @@ def get_owned_project(db: Session, user: User, project_id: int) -> Project:
     return project
 
 
-def _counts(db: Session, project_ids: list[int]) -> tuple[dict[int, int], dict[int, int]]:
-    logs = dict(
+def _log_counts(db: Session, project_ids: list[int]) -> dict[int, int]:
+    return dict(
         db.execute(
             select(ProjectLog.project_id, func.count()).where(ProjectLog.project_id.in_(project_ids)).group_by(ProjectLog.project_id)
         ).all()
     )
-    images = dict(
-        db.execute(
-            select(ProjectImage.project_id, func.count())
-            .where(ProjectImage.project_id.in_(project_ids))
-            .group_by(ProjectImage.project_id)
-        ).all()
-    )
-    return logs, images
 
 
 def _as_out(db: Session, project: Project) -> ProjectOut:
-    logs, images = _counts(db, [project.id])
     out = ProjectOut.model_validate(project)
-    out.log_count, out.image_count = logs.get(project.id, 0), images.get(project.id, 0)
+    out.log_count = _log_counts(db, [project.id]).get(project.id, 0)
     return out
 
 
@@ -124,11 +87,11 @@ def list_projects(user: User = Depends(get_current_user), db: Session = Depends(
     projects = list(
         db.scalars(select(Project).where(Project.user_id == user.id).order_by(Project.updated_at.desc(), Project.id.desc()))
     )
-    logs, images = _counts(db, [p.id for p in projects])
+    logs = _log_counts(db, [p.id for p in projects])
     result = []
     for project in projects:
         item = ProjectSummary.model_validate(project)
-        item.log_count, item.image_count = logs.get(project.id, 0), images.get(project.id, 0)
+        item.log_count = logs.get(project.id, 0)
         result.append(item)
     return result
 
@@ -178,14 +141,10 @@ def update_project(
 
 @router.delete("/{project_id}", status_code=204)
 def delete_project(project_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Response:
-    """Exclui o projeto, o changelog e as imagens (inclusive os arquivos na nuvem). Não dá para desfazer."""
+    """Exclui o projeto e o changelog. Não dá para desfazer."""
     project = get_owned_project(db, user, project_id)
-    db.delete(project)  # o banco apaga logs e imagens em cascata (ON DELETE CASCADE)
+    db.delete(project)  # o banco apaga os registros do changelog em cascata (ON DELETE CASCADE)
     db.commit()
-    try:
-        get_store().delete_prefix(project_prefix(project_id))
-    except BlobError:
-        pass  # o projeto já foi apagado; sobra só o arquivo, que ninguém mais enxerga
     return Response(status_code=204)
 
 
@@ -229,129 +188,4 @@ def delete_log(project_id: int, log_id: int, user: User = Depends(get_current_us
     db.delete(log)
     project.updated_at = _now()
     db.commit()
-    return Response(status_code=204)
-
-
-# ---------------------------------------------------------------- imagens (prints das telas)
-
-
-def _image_url(image: ProjectImage) -> str:
-    return f"/projects/{image.project_id}/images/{image.id}/file"
-
-
-def _image_out(image: ProjectImage) -> ImageOut:
-    # o nome vira o texto alternativo; colchetes quebrariam a sintaxe do Markdown
-    alt = re.sub(r"[\[\]()]", "", Path(image.original_name).stem) or "imagem"
-    url = _image_url(image)
-    return ImageOut(
-        id=image.id,
-        name=image.original_name,
-        content_type=image.content_type,
-        size=image.size,
-        created_at=image.created_at,
-        url=url,
-        markdown=f"![{alt}]({url})",
-    )
-
-
-def _display_name(filename: str | None, extension: str) -> str:
-    name = (filename or "").replace("\\", "/").split("/")[-1]
-    name = re.sub(r"[\x00-\x1f]", "", name).strip()[:200]
-    return name or f"imagem{extension}"
-
-
-@router.get("/{project_id}/images", response_model=list[ImageOut])
-def list_images(project_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[ImageOut]:
-    """As imagens do projeto, da mais antiga para a mais nova (a ordem em que foram enviadas)."""
-    get_owned_project(db, user, project_id)
-    query = select(ProjectImage).where(ProjectImage.project_id == project_id).order_by(ProjectImage.id)
-    return [_image_out(image) for image in db.scalars(query)]
-
-
-@router.post("/{project_id}/images", response_model=ImageOut, status_code=201)
-async def upload_image(
-    project_id: int,
-    file: UploadFile = File(...),
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> ImageOut:
-    """Recebe um print (PNG, JPEG, GIF ou WebP até 10 MB), grava na nuvem e devolve a URL dele."""
-    project = get_owned_project(db, user, project_id)
-    total = db.scalar(select(func.count()).select_from(ProjectImage).where(ProjectImage.project_id == project_id)) or 0
-    if total >= MAX_IMAGES_PER_PROJECT:
-        raise HTTPException(status_code=400, detail=f"Cada projeto aceita até {MAX_IMAGES_PER_PROJECT} imagens.")
-
-    head = await file.read(CHUNK_SIZE)
-    detected = _detect_image(head)
-    if detected is None:
-        raise HTTPException(status_code=400, detail="Formato não aceito. Envie uma imagem PNG, JPEG, GIF ou WebP.")
-    content_type, extension = detected
-
-    stored_name = f"{uuid.uuid4().hex}{extension}"
-    key = project_key(project_id, stored_name)
-    data = await read_upload(file, head, MAX_IMAGE_BYTES, "A imagem passa de 10 MB.", quota.remaining(user))
-    size = len(data)
-    try:
-        await run_in_threadpool(get_store().put, key, data, content_type)
-    except BlobError:
-        raise HTTPException(status_code=503, detail="O armazenamento de arquivos está indisponível. Tente de novo.") from None
-
-    image = ProjectImage(
-        project_id=project_id,
-        stored_name=stored_name,
-        original_name=_display_name(file.filename, extension),
-        content_type=content_type,
-        size=size,
-        created_at=_now(),
-    )
-    try:
-        db.add(image)
-        project.updated_at = _now()
-        db.commit()
-    except Exception:
-        db.rollback()
-        get_store().delete(key)
-        raise
-    quota.add(user, size)
-    return _image_out(image)
-
-
-def _owned_image(db: Session, user: User, project_id: int, image_id: int) -> tuple[Project, ProjectImage]:
-    project = get_owned_project(db, user, project_id)
-    image = db.scalar(select(ProjectImage).where(ProjectImage.id == image_id, ProjectImage.project_id == project_id))
-    if image is None:
-        raise HTTPException(status_code=404, detail="Imagem não encontrada.")
-    return project, image
-
-
-@router.get("/{project_id}/images/{image_id}/file")
-def image_file(project_id: int, image_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Response:
-    """O arquivo da imagem. Exige o token de login (por isso o app o busca com fetch e não com <img src>)."""
-    _, image = _owned_image(db, user, project_id, image_id)
-    try:
-        data = get_store().get(project_key(project_id, image.stored_name))
-    except BlobError:
-        raise HTTPException(status_code=503, detail="O armazenamento de arquivos está indisponível. Tente de novo.") from None
-    if data is None:
-        raise HTTPException(status_code=404, detail="O arquivo desta imagem não está mais no armazenamento.")
-    return Response(
-        content=data,
-        media_type=image.content_type,
-        # no-cache: o navegador pode guardar a imagem, mas precisa perguntar ao servidor (com o login) antes
-        # de reutilizá-la. Com max-age ele mostraria a cópia guardada até para quem não está logado.
-        headers={"Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff"},
-    )
-
-
-@router.delete("/{project_id}/images/{image_id}", status_code=204)
-def delete_image(project_id: int, image_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Response:
-    project, image = _owned_image(db, user, project_id, image_id)
-    try:
-        get_store().delete(project_key(project_id, image.stored_name))
-    except BlobError:
-        pass
-    db.delete(image)
-    project.updated_at = _now()
-    db.commit()
-    quota.forget(user.id)
     return Response(status_code=204)

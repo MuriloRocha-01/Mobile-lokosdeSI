@@ -9,8 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .. import auth, quota
-from ..config import GUEST_QUOTA_BYTES
+from .. import auth
 from ..database import get_db
 from ..models import User, LoginSession
 from ..schemas import LoginRequest, RegisterRequest, TokenResponse, UserPublic, RefreshRequest
@@ -94,12 +93,6 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse
         user.password_hash = auth.hash_password(payload.password)
         db.commit()
     return _token_response(user, db)
-
-
-@router.get("/usage")
-def usage(user: User = Depends(auth.get_current_user)) -> dict:
-    """Espaço usado no servidor e o limite da conta (limit = null para o dono, que não tem limite)."""
-    return {"used": quota.used(user), "limit": None if user.is_admin else GUEST_QUOTA_BYTES}
 
 
 @router.get("/me", response_model=UserPublic)

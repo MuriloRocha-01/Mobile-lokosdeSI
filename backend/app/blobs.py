@@ -1,4 +1,4 @@
-"""Armazenamento de arquivos na nuvem (anexos de notas, imagens de projetos, atualizações do app).
+"""Armazenamento de arquivos na nuvem: hoje só as atualizações do app (a última versão do instalador e do APK).
 
 Nada depende de um HD do usuário. O armazenamento é escolhido pelas variáveis de ambiente:
 
@@ -210,7 +210,7 @@ def get_store() -> BlobStore:
                 else:
                     log.warning(
                         "Nenhum armazenamento de arquivos configurado (SUPABASE_URL/SUPABASE_SERVICE_KEY ou BLOB_DIR): "
-                        "anexos, imagens e atualizações ficam só na memória e somem ao reiniciar."
+                        "as atualizações do app ficam só na memória e somem ao reiniciar."
                     )
                     _store = MemoryStore()
         return _store
