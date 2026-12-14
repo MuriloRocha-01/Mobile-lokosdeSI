@@ -1,8 +1,9 @@
 import { transactionSections } from '../utils/transactionSections'
+import { searchTransactions } from '../utils/searchTransactions'
 import { TransactionDayHeader } from '../components/TransactionDayHeader'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, SectionList, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, SectionList, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { dateBr, resolvePeriod, shiftMonth } from '../utils/calendarUtils'
 import type { ExtratoFilter, ExtratoPeriod, ExtratoType } from '../utils/calendarUtils'
@@ -13,13 +14,14 @@ import { Chip } from '../components/Chip'
 import { DateSheet } from '../components/DateSheet'
 import { NoticeBanner } from '../components/NoticeBanner'
 import { TransactionRow } from '../components/TransactionRow'
+import { AnimatedNumber } from '../components/AnimatedNumber'
 import { brl, monthTitle, todayIso } from '../utils/format'
 import { tap } from '../utils/haptics'
 import { EmptyState } from '../components/EmptyState'
 import { radius } from '../config/theme'
 import type { ThemeColors } from '../config/theme'
 import { useTheme } from '../hooks/useTheme'
-import { confirmDeleteTransaction } from '../utils/transactionActions'
+import { confirmDeleteTransaction, toggleTransactionStatus } from '../utils/transactionActions'
 import type { Cashflow, FinanceCard, Transaction, TransactionCategory } from '../@types/api'
 
 const PAGE_SIZE = 50
@@ -62,6 +64,8 @@ export function ExtratoScreen({ filter, onFilterChange, refreshKey, notice, onEd
   const [cards, setCards] = useState<FinanceCard[]>([])
   const [categoryOpen, setCategoryOpen] = useState(false)
   const [categoryError, setCategoryError] = useState('')
+  const [query, setQuery] = useState('')
+  const searching = query.trim().length > 0
   const requestId = useRef(0)
   const loadingMore = useRef(false)
   const lastKey = useRef('')
@@ -123,6 +127,11 @@ export function ExtratoScreen({ filter, onFilterChange, refreshKey, notice, onEd
     }
   }
 
+  // Ao buscar, traz o resto das páginas do período (a lista vem 50 por vez) para a busca olhar tudo, não só o que já rolou na tela.
+  useEffect(() => {
+    if (searching && items !== null && items.length < total) void loadMore()
+  }, [searching, items?.length, total])
+
   async function onRefresh() {
     setRefreshing(true)
     await load()
@@ -144,9 +153,17 @@ export function ExtratoScreen({ filter, onFilterChange, refreshKey, notice, onEd
     }
   }
 
+  const visible = useMemo(() => searchTransactions(items ?? [], query), [items, query])
+  const searchDone = items !== null && items.length >= total
+
   const header = (
     <View style={styles.header}>
       <Text style={styles.title}>Extrato</Text>
+      <View style={styles.searchBox}>
+        <MaterialCommunityIcons name="magnify" size={22} color={colors.muted} />
+        <TextInput value={query} onChangeText={setQuery} placeholder="Buscar por descrição, categoria ou valor" placeholderTextColor={colors.faint} returnKeyType="search" autoCorrect={false} accessibilityLabel="Buscar nos lançamentos" style={styles.searchInput} />
+        {query ? <Pressable onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Limpar busca" style={styles.searchClear}><MaterialCommunityIcons name="close-circle" size={20} color={colors.muted} /></Pressable> : null}
+      </View>
       <View style={styles.titleRow}>
         <Pressable accessibilityRole="button" accessibilityLabel="Escolher período do extrato" style={styles.periodTrigger} onPress={() => setFiltersOpen(true)}>
           <MaterialCommunityIcons name="calendar-month-outline" size={18} color={colors.muted} />
@@ -163,25 +180,19 @@ export function ExtratoScreen({ filter, onFilterChange, refreshKey, notice, onEd
         <View style={styles.totalsRow}>
           <View style={styles.totalCol}>
             <Text style={styles.totalLabel}>Receitas</Text>
-            <Text style={[styles.totalValue, { color: colors.income }]} adjustsFontSizeToFit numberOfLines={1}>
-              {totals ? brl(totals.income) : '—'}
-            </Text>
+            <AnimatedNumber value={totals?.income} style={[styles.totalValue, { color: colors.income }]} adjustsFontSizeToFit numberOfLines={1} />
           </View>
           <View style={styles.totalCol}>
             <Text style={styles.totalLabel}>Despesas</Text>
-            <Text style={[styles.totalValue, { color: colors.expense }]} adjustsFontSizeToFit numberOfLines={1}>
-              {totals ? brl(totals.expense) : '—'}
-            </Text>
+            <AnimatedNumber value={totals?.expense} style={[styles.totalValue, { color: colors.expense }]} adjustsFontSizeToFit numberOfLines={1} />
           </View>
           <View style={styles.totalCol}>
             <Text style={styles.totalLabel}>Saldo</Text>
-            <Text style={[styles.totalValue, totals && totals.income - totals.expense < 0 && { color: colors.expense }]} adjustsFontSizeToFit numberOfLines={1}>
-              {totals ? brl(totals.income - totals.expense) : '—'}
-            </Text>
+            <AnimatedNumber value={totals ? totals.income - totals.expense : null} style={[styles.totalValue, totals && totals.income - totals.expense < 0 && { color: colors.expense }]} adjustsFontSizeToFit numberOfLines={1} />
           </View>
         </View>
         <Text style={styles.totalsHint}>
-          {items === null ? 'Carregando lançamentos…' : total === 1 ? '1 transação no período' : `${total} transações no período`}
+          {items === null ? 'Carregando lançamentos…' : searching ? (searchDone ? `${visible.length} ${visible.length === 1 ? 'resultado' : 'resultados'} no período` : `Buscando… ${visible.length} até agora`) : total === 1 ? '1 transação no período' : `${total} transações no período`}
         </Text>
       </View>
     </View>
@@ -190,11 +201,11 @@ export function ExtratoScreen({ filter, onFilterChange, refreshKey, notice, onEd
   return (
     <View style={styles.screen}>
       <SectionList
-        sections={transactionSections(items ?? [], filter.status === 'settled')}
+        sections={transactionSections(visible, filter.status === 'settled')}
         stickySectionHeadersEnabled={false}
         renderSectionHeader={({ section }) => <TransactionDayHeader date={section.date} />}
         keyExtractor={(item) => String(item.id)}
-        renderItem={({ item }) => <TransactionRow item={item} onPress={() => onEdit(item)} onLongPress={() => confirmDeleteTransaction(item, () => void load(), setError)} />}
+        renderItem={({ item }) => <TransactionRow item={item} onPress={() => onEdit(item)} onLongPress={() => confirmDeleteTransaction(item, () => void load(), setError)} onToggleStatus={() => toggleTransactionStatus(item, () => void load(), setError)} onDelete={() => confirmDeleteTransaction(item, () => void load(), setError)} />}
         ListHeaderComponent={header}
         ListEmptyComponent={
           error ? (
@@ -343,6 +354,9 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   list: { paddingHorizontal: 20 },
   header: { gap: 16, marginBottom: 14 },
+  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, paddingLeft: 14, paddingRight: 4, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+  searchInput: { flex: 1, minWidth: 0, color: colors.text, fontSize: 15, paddingVertical: 10 },
+  searchClear: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   title: { color: colors.text, fontSize: 30, fontWeight: '700' },
   subtitle: { color: colors.muted, fontSize: 14, marginTop: -8 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

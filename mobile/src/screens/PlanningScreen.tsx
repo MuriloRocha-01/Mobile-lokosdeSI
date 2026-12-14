@@ -1,6 +1,6 @@
 import { FinanceManagement } from '../components/FinanceManagement'
 import type { Transaction } from '../@types/api'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -8,6 +8,9 @@ import { errorMessage, getPlanning, removeBudget, saveBudget, saveCardCycle } fr
 import { dateBr, parseAmountText } from '../utils/calendarUtils'
 import { CategoryBadge } from '../components/CategoryBadge'
 import { Chip } from '../components/Chip'
+import { SliderBar } from '../components/SliderBar'
+import { AnimatedNumber } from '../components/AnimatedNumber'
+import { simulateForecast } from '../utils/whatIf'
 import { confirmDestructive } from '../utils/confirm'
 import { brl, monthTitle, todayIso } from '../utils/format'
 import type { ThemeColors } from '../config/theme'
@@ -20,6 +23,8 @@ export function PlanningScreen({ onClose, onOpen, onNew, onChanged }: { onClose:
   const s = createStyles(colors)
   const insets = useSafeAreaInsets()
   const [data, setData] = useState<PlanningData | null>(null)
+  const [whatIf, setWhatIf] = useState(0)
+  const simulated = useMemo(() => (data ? simulateForecast(data.opening, data.forecast, whatIf) : []), [data, whatIf])
   const [section, setSection] = useState('Previsão')
   const [month, setMonth] = useState(todayIso().slice(0, 7))
   const [error, setError] = useState('')
@@ -60,7 +65,20 @@ export function PlanningScreen({ onClose, onOpen, onNew, onChanged }: { onClose:
       {data && section === 'Previsão' && <>
         <Text style={s.hint}>Previsão das contas pendentes e repetições. Pendências vencidas continuam neste mês até você confirmar a baixa. Não consulta seu banco.</Text>
         <View style={s.card}><Text style={s.hint}>Saldo realizado até hoje</Text><Text style={s.amount}>{brl(data.opening)}</Text><Text style={s.hint}>Saldo de pagamentos e recebimentos confirmados. A previsão usa o vencimento das pendências; reservas continuam pertencendo ao saldo total.</Text></View>
-        {data.forecast.map(item => <View key={item.month} style={s.card}>
+        <View style={s.card}>
+          <Text style={s.heading}>E se eu gastasse diferente?</Text>
+          <Text style={s.hint}>Mexa no controle para ver como ficam as saídas e o saldo dos próximos meses. É só uma simulação: nada é salvo.</Text>
+          <View style={s.between}><Text style={s.text}>{whatIf === 0 ? 'Como está hoje' : whatIf > 0 ? `Gastar ${whatIf}% a mais` : `Gastar ${Math.abs(whatIf)}% a menos`}</Text>{whatIf !== 0 ? <Pressable accessibilityRole="button" onPress={() => setWhatIf(0)} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: colors.primary, fontWeight: '700' }}>Zerar</Text></Pressable> : null}</View>
+          <SliderBar value={whatIf} min={-50} max={50} step={5} onChange={setWhatIf} accessibilityLabel="Percentual de gasto a mais ou a menos" valueText={whatIf === 0 ? 'sem mudança' : `${whatIf}%`} />
+          <View style={s.between}><Text style={s.hint}>−50%</Text><Text style={s.hint}>+50%</Text></View>
+          {simulated.length > 0 && <View style={[s.between, s.divider]}>
+            <Text style={s.text}>Saldo em {monthTitle(simulated[simulated.length - 1].month)}</Text>
+            <AnimatedNumber value={simulated[simulated.length - 1].balance} style={[s.heading, { color: simulated[simulated.length - 1].balance < 0 ? colors.expense : colors.income }]} />
+          </View>}
+          {whatIf !== 0 && simulated.length > 0 && (() => { const diff = simulated[simulated.length - 1].balance - simulated[simulated.length - 1].baseBalance; if (Math.abs(diff) < 0.005) return <Text style={s.hint}>Sem diferença: você não tem saídas previstas para mudar.</Text>
+ return <Text style={diff >= 0 ? s.income : s.expense}>{diff >= 0 ? 'Sobram ' : 'Faltam '}{brl(Math.abs(diff))} em relação à previsão atual.</Text> })()}
+        </View>
+        {simulated.map(item => <View key={item.month} style={s.card}>
           <Text style={s.heading}>{monthTitle(item.month)}</Text>
           <View style={s.between}><Text style={s.hint}>Entradas previstas</Text><Text style={s.income}>+ {brl(item.income)}</Text></View>
           <View style={s.between}><Text style={s.hint}>Contas e parcelas</Text><Text style={s.expense}>− {brl(item.expense)}</Text></View>
