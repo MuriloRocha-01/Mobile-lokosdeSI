@@ -5,23 +5,28 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { dateBr, parseAmountText } from '../utils/calendarUtils'
-import { createInstallments, createTransaction, errorMessage, getCategories, getCards, updateTransaction } from '../services/api'
+import { createInstallments, createTransaction, errorMessage, getAccounts, getCategories, getCards, updateTransaction } from '../services/api'
 import { CardFormModal } from '../components/CardFormModal'
+import { LottieAnimation } from '../components/LottieAnimation'
+import { AmountKeypad, applyAmountKey } from '../components/AmountKeypad'
 import { IridescentBackdrop } from '../components/IridescentBackdrop'
 import { PAYMENT_METHODS, cardLabel, paymentLabel, requiresCard } from '../utils/payment'
 import { CategoryBadge } from '../components/CategoryBadge'
 import { CategoryFormModal } from '../components/CategoryFormModal'
 import { Chip } from '../components/Chip'
 import { DateSheet } from '../components/DateSheet'
-import { brl, todayIso, yesterdayIso } from '../utils/format'
+import { addDays, brl, todayIso, yesterdayIso } from '../utils/format'
+import { parseQuickEntry } from '../utils/quickEntry'
 import { success, tap, warning } from '../utils/haptics'
 import * as storage from '../services/storage'
 import { radius } from '../config/theme'
 import type { ThemeColors } from '../config/theme'
 import { useTheme } from '../hooks/useTheme'
-import type { FinanceCard, PaymentMethod, Transaction, TransactionCategory, TransactionRecurrence, TransactionType } from '../@types/api'
+import type { FinanceAccount, FinanceCard, PaymentMethod, Transaction, TransactionCategory, TransactionRecurrence, TransactionType } from '../@types/api'
 
 const lastCategoryKey = (type: TransactionType) => `ecossistema.lastCategory.${type}`
+const recentCategoriesKey = (type: TransactionType) => `ecossistema.recentCategories.${type}`
+const RECENT_LIMIT = 5
 
 interface Props {
   /** A transação sendo editada; ausente/null = lançamento novo. */
@@ -57,6 +62,7 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
   const [loadError, setLoadError] = useState('')
   const [chosen, setChosen] = useState<Partial<Record<TransactionType, number>>>(transaction ? { [transaction.type]: transaction.category_id } : {})
   const [remembered, setRemembered] = useState<Partial<Record<TransactionType, number>>>({})
+  const [recent, setRecent] = useState<Partial<Record<TransactionType, number[]>>>({})
   const [time, setTime] = useState(transaction ? transaction.time ?? '' : new Date().toTimeString().slice(0, 5))
   const [date, setDate] = useState(transaction?.date ?? todayIso())
   const [description, setDescription] = useState(transaction?.description ?? '')
@@ -73,6 +79,18 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
   const [cardError, setCardError] = useState('')
   const loadCards = useCallback(async () => { setCardError(''); try { setCards(await getCards(todayIso())) } catch (err) { setCardError(errorMessage(err)) } }, [])
   useEffect(() => { void loadCards() }, [loadCards])
+  // Contas: o seletor só aparece com mais de uma conta ativa; sem escolha, o servidor usa a conta padrão.
+  const [accounts, setAccounts] = useState<FinanceAccount[]>([])
+  const [accountId, setAccountId] = useState<number | null>(transaction?.account_id ?? null)
+  useEffect(() => {
+    let alive = true
+    void getAccounts().then(list => {
+      if (!alive) return
+      setAccounts(list)
+      setAccountId(current => current ?? list.find(account => account.is_default)?.id ?? null)
+    }).catch(() => {})
+    return () => { alive = false }
+  }, [])
   const [parcelled, setParcelled] = useState(false)
   const [countText, setCountText] = useState('12')
   const [withInterest, setWithInterest] = useState(false)
@@ -95,6 +113,8 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
     void (async () => {
       const [expense, income] = await Promise.all([storage.getItem(lastCategoryKey('expense')), storage.getItem(lastCategoryKey('income'))])
       setRemembered({ expense: expense ? Number(expense) : undefined, income: income ? Number(income) : undefined })
+      const read = async (kind: TransactionType) => { try { const list = JSON.parse((await storage.getItem(recentCategoriesKey(kind))) ?? '[]'); return Array.isArray(list) ? list.filter((id): id is number => Number.isInteger(id)).slice(0, RECENT_LIMIT) : [] } catch { return [] } }
+      setRecent({ expense: await read('expense'), income: await read('income') })
     })()
   }, [loadCategories])
 
@@ -113,6 +133,24 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
   const repeating = recurrence !== 'none'
 
   /** Só aceita o que ainda é um valor válido: letras, 3ª casa decimal ou mais de 9 dígitos são recusados (o texto não muda). */
+  const recentOptions = (recent[type] ?? []).map(id => options.find(c => c.id === id)).filter((c): c is TransactionCategory => !!c)
+  const [quickText, setQuickText] = useState('')
+  const [quickNote, setQuickNote] = useState('')
+  /** "almoço 32 pix" → preenche valor, tipo, motivo, forma de pagamento e dia; o que não for entendido fica para a pessoa ajustar. */
+  function applyQuick() {
+    const entry = parseQuickEntry(quickText, categories ?? [])
+    if (entry.amount === null) { setQuickNote('Não achei um valor. Tente algo como "almoço 32 pix".'); return }
+    setQuickNote('')
+    setError('')
+    setType(entry.type)
+    setAmountText(entry.amount.toFixed(2).replace('.', ','))
+    if (entry.categoryId !== null) setChosen(current => ({ ...current, [entry.type]: entry.categoryId! }))
+    if (entry.method) { setMethod(entry.method); setCardId(null) }
+    if (entry.description) setDescription(entry.description)
+    if (entry.dayOffset !== null) setDate(addDays(todayIso(), -entry.dayOffset))
+    setQuickText('')
+    tap()
+  }
   function onAmountChange(text: string) {
     setError('')
     const cleaned = text.replace(/[^0-9.,]/g, '')
@@ -157,6 +195,7 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
     confirmAction(transaction ? 'Confirmar alterações?' : type === 'expense' ? 'Cadastrar despesa?' : 'Cadastrar recebimento?', summary, 'Confirmar', () => { void save() })
   }
 
+  const [savedMessage, setSavedMessage] = useState<string | null>(null)
   async function save() {
     if (!selected || !canSave || savingRef.current) return
     savingRef.current = true
@@ -172,6 +211,8 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
       category_id: selected.id,
       payment_method: method,
       card_id: method === 'cash' || !method ? null : cardId,
+      // Ao editar, só envia se a conta mudou (a original pode estar arquivada e o servidor não aceitaria reenviá-la).
+      ...(accountId !== null && accountId !== (transaction?.account_id ?? null) ? { account_id: accountId } : {}),
       ...(isGeneratedOccurrence || isInstallment ? {} : { recurrence, recurrence_until: repeating ? until : null }),
     }
     try {
@@ -179,8 +220,12 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
       else if (useInstallments && installmentPlan) await createInstallments({ ...fields, recurrence: 'none', recurrence_until: null, count: installmentPlan.count, ...(withInterest ? { installment_amount: installmentPlan.payment } : {}) })
       else await createTransaction(fields)
       void storage.setItem(lastCategoryKey(type), String(selected.id))
+      void storage.setItem(recentCategoriesKey(type), JSON.stringify([selected.id, ...(recent[type] ?? []).filter(id => id !== selected.id)].slice(0, RECENT_LIMIT)))
       success()
-      onSaved(useInstallments ? `${installmentPlan!.count} parcelas cadastradas · ${brl(installmentPlan!.total)}` : transaction ? `${label} atualizada` : `${label} de ${brl(amount)} salva em ${selected.name}`)
+      const message = useInstallments ? `${installmentPlan!.count} parcelas cadastradas · ${brl(installmentPlan!.total)}` : transaction ? `${label} atualizada` : `${label} de ${brl(amount)} salva em ${selected.name}`
+      // Mostra o check animado e só então volta; o aviso de segurança evita travar se a animação não terminar.
+      setSavedMessage(message)
+      setTimeout(() => onSaved(message), 1400)
     } catch (err) {
       warning()
       setError(errorMessage(err))
@@ -195,6 +240,7 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
 
   return (
     <View style={styles.root}>
+      {savedMessage ? <View style={styles.savedOverlay} accessibilityRole="alert" accessibilityLabel={savedMessage}><LottieAnimation name="successCheck" size={140} /><Text style={styles.savedText}>{savedMessage}</Text></View> : null}
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[styles.screen, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 28 }]}
@@ -231,7 +277,23 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
           })}
         </View>
 
-        {/* O valor, no teclado padrão do celular */}
+        {!transaction && <View style={styles.quickBox}>
+          <MaterialCommunityIcons name="lightning-bolt-outline" size={20} color={colors.muted} />
+          <TextInput
+            value={quickText}
+            onChangeText={text => { setQuickText(text); setQuickNote('') }}
+            onSubmitEditing={applyQuick}
+            placeholder={'Digite rápido: "almoço 32 pix"'}
+            placeholderTextColor={colors.faint}
+            returnKeyType="done"
+            maxLength={120}
+            accessibilityLabel="Lançamento rápido por texto ou ditado"
+            style={styles.quickInput}
+          />
+          <Pressable onPress={applyQuick} disabled={!quickText.trim()} accessibilityRole="button" accessibilityLabel="Preencher lançamento" style={[styles.quickGo, !quickText.trim() && { opacity: 0.4 }]}><MaterialCommunityIcons name="arrow-right" size={20} color={colors.onPrimary} /></Pressable>
+        </View>}
+        {quickNote ? <Text style={styles.hint}>{quickNote}</Text> : null}
+        {/* O valor, no teclado numérico próprio */}
         <View style={styles.amountCard}>
           {mode === 'dark' ? <IridescentBackdrop /> : null}
           {selected ? <View style={styles.amountIcon}><CategoryBadge icon={selected.icon} color={selected.color} size={20} /></View> : null}
@@ -244,6 +306,7 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
               placeholder="0,00"
               placeholderTextColor={colors.faint}
               keyboardType="decimal-pad"
+              showSoftInputOnFocus={false}
               returnKeyType="done"
               maxLength={14}
               autoFocus={!transaction}
@@ -254,6 +317,13 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
           </View>
         </View>
 
+        {!transaction && <AmountKeypad onKey={key => onAmountChange(applyAmountKey(amountText, key))} />}
+        {!transaction && recentOptions.length > 0 && <>
+          <Text style={styles.label}>Recentes</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8 }}>
+            {recentOptions.map(category => <Pressable key={category.id} accessibilityRole="button" accessibilityLabel={'Usar motivo ' + category.name} onPress={() => { tap(); setChosen(current => ({ ...current, [type]: category.id })) }} style={[styles.recentChip, selected?.id === category.id && { borderColor: colors.primary, backgroundColor: colors.primarySoft }]}><CategoryBadge icon={category.icon} color={category.color} size={16} /><Text style={styles.recentText}>{category.name}</Text></Pressable>)}
+          </ScrollView>
+        </>}
         {/* Motivo (categoria) */}
         <Text style={styles.label}>Motivo</Text>
         <Pressable onPress={() => setCategoryPickerOpen(true)} accessibilityRole="button" accessibilityLabel="Alterar motivo" style={styles.categoryField}>
@@ -269,6 +339,10 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
           <MaterialCommunityIcons name="chevron-right" size={18} color={colors.muted} />
         </Pressable>
         {requiresCard(method) && cardId === null && <Text style={styles.hint}>Selecione um cartão para continuar.</Text>}
+        {accounts.length > 1 && <>
+          <Text style={styles.label}>Conta</Text>
+          <View style={styles.chips}>{accounts.map(account => <Chip key={account.id} label={account.name} selected={accountId === account.id} onPress={() => setAccountId(account.id)} />)}</View>
+        </>}
         {/* Data */}
         <Text style={styles.label}>Data</Text>
         <Pressable accessibilityRole="button" accessibilityLabel={'Escolher data: ' + dateBr(date)} onPress={() => { tap(); setPickDate('date') }} style={styles.categoryField}>
@@ -461,8 +535,15 @@ const createStyles = (colors: ThemeColors, dark: boolean) => StyleSheet.create({
   categoryOption: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, padding: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 12 },
   categoryField: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 54, padding: 16, borderRadius: radius.md, backgroundColor: colors.card },
   categoryName: { flex: 1, color: colors.text, fontSize: 16 },
+  quickBox: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingLeft: 14, paddingRight: 6, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+  quickInput: { flex: 1, minWidth: 0, color: colors.text, fontSize: 15, paddingVertical: 12 },
+  quickGo: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  recentChip: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 14, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+  recentText: { color: colors.text, fontSize: 14, fontWeight: '600' },
   amountIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.cardHigh, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
   root: { flex: 1, backgroundColor: colors.bg },
+  savedOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 32 },
+  savedText: { color: colors.text, fontSize: 17, fontWeight: '700', textAlign: 'center' },
   scroll: { flex: 1 },
   screen: { flexGrow: 1, paddingHorizontal: 20, gap: 12 },
   topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

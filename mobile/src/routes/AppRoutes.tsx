@@ -1,7 +1,7 @@
 ﻿import { PlanningScreen } from '../screens/PlanningScreen'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { useCallback, useEffect, useState } from 'react'
-import { ActivityIndicator, AppState, BackHandler, Linking, Pressable, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, AppState, BackHandler, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { NotificationResponse } from 'expo-notifications'
 import { useAuth } from '../hooks/useAuth'
@@ -10,9 +10,11 @@ import { DEFAULT_EXTRATO } from '../utils/calendarUtils'
 import type { ExtratoFilter, ExtratoType } from '../utils/calendarUtils'
 import type { IconName } from '../utils/categoryIcons'
 import { getReminderAccount, remindersSupported, syncReminders } from '../services/reminders'
+import { ScreenTransition } from '../components/ScreenTransition'
 import { refreshWidgets } from '../services/widgets'
 import { parseWidgetLink } from '../services/widgets/model'
 import { AccountScreen } from '../screens/AccountScreen'
+import { AccountsScreen } from '../screens/AccountsScreen'
 import { AgendaScreen } from '../screens/AgendaScreen'
 import { BalanceDetailsScreen } from '../screens/BalanceDetailsScreen'
 import { ExtratoScreen } from '../screens/ExtratoScreen'
@@ -55,6 +57,7 @@ function Main() {
   const [balanceCardId, setBalanceCardId] = useState<number>()
   const [balanceOpen, setBalanceOpen] = useState(false)
   const [planningOpen, setPlanningOpen] = useState(false)
+  const [accountsOpen, setAccountsOpen] = useState(false)
   const [integration, setIntegration] = useState<'import' | 'automation' | null>(null)
   const [financeKey, setFinanceKey] = useState(0)
   const [agendaKey, setAgendaKey] = useState(0)
@@ -90,13 +93,24 @@ function Main() {
     }
     const listener = Linking.addEventListener('url', event => open(event.url))
     void Linking.getInitialURL().then(open).catch(() => {})
-    return () => listener.remove()
+    // Atalhos ao segurar o ícone do app no Android: usam os mesmos destinos dos botões do widget.
+    let shortcuts: { remove: () => void } | undefined
+    if (Platform.OS === 'android') {
+      try {
+        const QuickActions: typeof import('expo-quick-actions') = require('expo-quick-actions')
+        const run = (action: { id: string } | undefined) => { if (action?.id === 'expense' || action?.id === 'income') open('ecossistema://widget/' + action.id) }
+        void QuickActions.setItems([{ id: 'expense', title: '+ Despesa' }, { id: 'income', title: '+ Receita' }]).catch(() => {})
+        run(QuickActions.initial)
+        shortcuts = QuickActions.addListener(run)
+      } catch { /* sem o módulo nativo (ex.: Expo Go antigo): os atalhos simplesmente não aparecem */ }
+    }
+    return () => { listener.remove(); shortcuts?.remove() }
   }, [])
 
   // Reagenda os lembretes: ao entrar, sempre que o app volta para a tela e depois de qualquer mudança na agenda.
   useEffect(() => {
     void syncReminders()
-  }, [agendaKey])
+  }, [agendaKey, financeKey])
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') { void syncReminders(); setFinanceKey(key => key + 1) }
@@ -117,18 +131,19 @@ function Main() {
 
   // O botão "voltar" do Android fecha a tela de "novo"/edição/detalhes em vez de sair do app.
   useEffect(() => {
-    if (!creating && !editingTransaction && !balanceOpen && !planningOpen && !integration) return
+    if (!creating && !editingTransaction && !balanceOpen && !planningOpen && !integration && !accountsOpen) return
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (editMode) { setEditMode(false); return true }
       setCreating(null)
       setEditingTransaction(null)
       setBalanceOpen(false)
       setPlanningOpen(false)
+      setAccountsOpen(false)
       setIntegration(null)
       return true
     })
     return () => subscription.remove()
-  }, [creating, editingTransaction, balanceOpen, editMode, planningOpen, integration])
+  }, [creating, editingTransaction, balanceOpen, editMode, planningOpen, integration, accountsOpen])
 
   useEffect(() => {
     if (!notice) return
@@ -151,18 +166,19 @@ function Main() {
     setTab('extrato')
   }, [])
 
-  if (planningOpen) return <PlanningScreen onClose={() => setPlanningOpen(false)} onChanged={() => setFinanceKey(key => key + 1)} onOpen={item => { setPlanningOpen(false); setEditingTransaction(item) }} onNew={() => { setPlanningOpen(false); setInitialType('expense'); setInitialRecurrence('monthly'); setCreating('transacao') }} />
-  if (balanceOpen) return <BalanceDetailsScreen cardId={balanceCardId} onOpenCard={(cardId, from, to) => { setBalanceOpen(false); openExtrato('expense', cardId, from, to) }} onClose={() => setBalanceOpen(false)} onOpenCategory={(categoryId, month, from, to) => {
+  if (accountsOpen) return <ScreenTransition><AccountsScreen onClose={() => setAccountsOpen(false)} onChanged={() => setFinanceKey(key => key + 1)} /></ScreenTransition>
+  if (planningOpen) return <ScreenTransition><PlanningScreen onClose={() => setPlanningOpen(false)} onChanged={() => setFinanceKey(key => key + 1)} onOpen={item => { setPlanningOpen(false); setEditingTransaction(item) }} onNew={() => { setPlanningOpen(false); setInitialType('expense'); setInitialRecurrence('monthly'); setCreating('transacao') }} /></ScreenTransition>
+  if (balanceOpen) return <ScreenTransition><BalanceDetailsScreen cardId={balanceCardId} onOpenCard={(cardId, from, to) => { setBalanceOpen(false); openExtrato('expense', cardId, from, to) }} onClose={() => setBalanceOpen(false)} onOpenCategory={(categoryId, month, from, to) => {
     setExtrato({ type: 'expense', status: 'settled', period: from && to ? 'custom' : 'month', month, from, to, categoryId, cardId: balanceCardId })
     setBalanceOpen(false)
     setTab('extrato')
-  }} />
-  if (integration === 'import') return <ImportStatementScreen onClose={() => { setIntegration(null); setFinanceKey(key => key + 1) }} />
-  if (integration === 'automation') return <BankAutomationScreen onClose={() => setIntegration(null)} />
-  if (editingTransaction && !editMode) return <TransactionDetailsScreen transaction={editingTransaction} onClose={() => setEditingTransaction(null)} onEdit={() => setEditMode(true)} onChanged={item => { setEditingTransaction(item); setFinanceKey(key => key + 1) }} onDeleted={() => { setEditingTransaction(null); setFinanceKey(key => key + 1); setNotice('Lançamento excluído') }} />
+  }} /></ScreenTransition>
+  if (integration === 'import') return <ScreenTransition><ImportStatementScreen onClose={() => { setIntegration(null); setFinanceKey(key => key + 1) }} /></ScreenTransition>
+  if (integration === 'automation') return <ScreenTransition><BankAutomationScreen onClose={() => setIntegration(null)} /></ScreenTransition>
+  if (editingTransaction && !editMode) return <ScreenTransition><TransactionDetailsScreen transaction={editingTransaction} onClose={() => setEditingTransaction(null)} onEdit={() => setEditMode(true)} onChanged={item => { setEditingTransaction(item); setFinanceKey(key => key + 1) }} onDeleted={() => { setEditingTransaction(null); setFinanceKey(key => key + 1); setNotice('Lançamento excluído') }} /></ScreenTransition>
   if (creating === 'transacao' || editingTransaction)
     return (
-      <NewTransactionScreen
+      <ScreenTransition><NewTransactionScreen
         key={editingTransaction?.id ?? initialType}
         initialType={initialType}
         initialRecurrence={initialRecurrence}
@@ -176,13 +192,14 @@ function Main() {
           setEditingTransaction(null)
           onSaved('transacao', message)
         }}
-      />
+      /></ScreenTransition>
     )
-  if (creating === 'agenda') return <NewAgendaItemScreen onClose={() => setCreating(null)} onSaved={(message) => onSaved('agenda', message)} />
+  if (creating === 'agenda') return <ScreenTransition><NewAgendaItemScreen onClose={() => setCreating(null)} onSaved={(message) => onSaved('agenda', message)} /></ScreenTransition>
 
   return (
     <View style={styles.root}>
       <View style={styles.body}>
+        <ScreenTransition key={tab}>
         {tab === 'financas' ? (
           <FinanceScreen
             refreshKey={financeKey}
@@ -200,8 +217,9 @@ function Main() {
         ) : tab === 'agenda' ? (
           <AgendaScreen refreshKey={agendaKey} notice={notice} onNew={() => setCreating('agenda')} onChanged={agendaChanged} />
         ) : (
-          <AccountScreen onRemindersChanged={agendaChanged} onImport={() => setIntegration('import')} onBankAutomation={() => setIntegration('automation')} />
+          <AccountScreen onRemindersChanged={agendaChanged} onImport={() => setIntegration('import')} onBankAutomation={() => setIntegration('automation')} onAccounts={() => setAccountsOpen(true)} />
         )}
+        </ScreenTransition>
       </View>
       <View style={[styles.tabBar, { paddingBottom: mode === 'dark' ? 8 : Math.max(insets.bottom, 10), marginBottom: mode === 'dark' ? Math.max(insets.bottom, 12) : 0 }]} accessibilityRole="tablist">
         {TABS.map((item) => {
