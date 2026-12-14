@@ -10,8 +10,8 @@ import type { Transaction } from '../@types/api'
 import { CategoryBadge } from './CategoryBadge'
 import { SwipeableRow } from './SwipeableRow'
 
-/** Uma transaÃ§Ã£o na lista: Ã­cone colorido da categoria, descriÃ§Ã£o, categoria Â· dia, e o valor em verde/vermelho.
- * Toque abre os detalhes; segurar (toque longo) abre a opÃ§Ã£o de apagar â€” ver `FinanceScreen.tsx`. */
+/** Uma transação na lista: ícone colorido da categoria, descrição, categoria · dia, e o valor em verde/vermelho.
+ * Toque abre os detalhes; segurar (toque longo) abre a opção de apagar — ver `FinanceScreen.tsx`. */
 export function TransactionRow({ item, onPress, onLongPress, onToggleStatus, onDelete }: { item: Transaction; onPress?: () => void; onLongPress?: () => void; onToggleStatus?: () => void; onDelete?: () => void }) {
   const { colors, mode } = useTheme()
   const styles = createStyles(colors, mode === 'dark')
@@ -32,14 +32,14 @@ export function TransactionRow({ item, onPress, onLongPress, onToggleStatus, onD
           {recurring && <MaterialCommunityIcons name="repeat" size={14} color={colors.faint} />}
         </View>
         <Text style={styles.meta} numberOfLines={1}>
-          {item.payment_method ? paymentLabel(item.payment_method) : income ? 'Receita' : 'Despesa'}{item.card?.name ? ' Â· ' + item.card.name : ''}
+          {item.payment_method ? paymentLabel(item.payment_method) : income ? 'Receita' : 'Despesa'}{item.card?.name ? ' · ' + item.card.name : ''}
         </Text>
       </View>
       <View style={styles.trailing}>
       <Text style={[styles.amount, { color: income ? colors.income : colors.expense }]}>
-        {income ? '+' : 'âˆ’'} {brl(item.amount)}
+        {income ? '+' : '−'} {brl(item.amount)}
       </Text>
-      <Text style={styles.time}>{item.time ?? 'Sem horÃ¡rio'}</Text>
+      <Text style={styles.time}>{item.time ?? 'Sem horário'}</Text>
       <Text style={[styles.time, { color: item.status === 'pending' ? colors.expense : colors.income }]}>{item.status === 'pending' ? 'Pendente' : income ? 'Recebida' : 'Paga'}</Text>
       </View>
     </Pressable>
