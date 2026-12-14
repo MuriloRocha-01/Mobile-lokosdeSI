@@ -7,6 +7,14 @@ import { useAuth } from '../hooks/useAuth'
 import { radius, shadow } from '../config/theme'
 import type { ThemeColors } from '../config/theme'
 import { useTheme } from '../hooks/useTheme'
+import { AuroraHeader } from '../components/AuroraHeader'
+import { Carousel } from '../components/Carousel'
+
+const HIGHLIGHTS = [
+  { icon: 'wallet-outline', title: 'Seu saldo, sempre à mão', text: 'Receitas, despesas e cartões num só lugar.' },
+  { icon: 'chart-donut', title: 'Para onde o dinheiro vai', text: 'Veja seus gastos por categoria a cada ciclo.' },
+  { icon: 'calendar-heart', title: 'Planos e compromissos', text: 'Uma agenda para não perder nenhuma conta.' },
+] as const
 
 /** Servidor Railway pré-configurado; o usuário informa apenas a conta. */
 export function LoginScreen() {
@@ -39,12 +47,28 @@ export function LoginScreen() {
 
   return (
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <AuroraHeader height={420} />
       <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + 48, paddingBottom: insets.bottom + 24 }]} keyboardShouldPersistTaps="handled">
         <View style={styles.logo}>
           <Image source={require('../assets/icon.png')} style={styles.logoImage} accessibilityLabel="Ícone Lokos de S.I" />
         </View>
         <Text style={styles.title}>Lokos de S.I</Text>
         <Text style={styles.subtitle}>Seu dinheiro e seus planos, sempre com você.</Text>
+        {!registering && (
+          <View style={styles.highlights}>
+            <Carousel
+              data={[...HIGHLIGHTS]}
+              keyExtractor={item => item.title}
+              autoplayMs={4500}
+              renderItem={item => (
+                <View style={styles.highlight}>
+                  <View style={styles.highlightIcon}><MaterialCommunityIcons name={item.icon} size={22} color={colors.primary} /></View>
+                  <View style={{ flex: 1 }}><Text style={styles.highlightTitle}>{item.title}</Text><Text style={styles.highlightText}>{item.text}</Text></View>
+                </View>
+              )}
+            />
+          </View>
+        )}
 
         <View style={styles.formCard}>
         <Text style={styles.formTitle}>{registering ? 'Crie sua conta' : 'Bem-vindo de volta'}</Text>
@@ -124,4 +148,9 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   buttonDim: { opacity: 0.7 },
   buttonText: { color: colors.onPrimary, fontSize: 17, fontWeight: '700' },
   hint: { color: colors.faint, fontSize: 13, lineHeight: 19, marginTop: 20 },
+  highlights: { marginBottom: 16 },
+  highlight: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, borderRadius: radius.lg, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
+  highlightIcon: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
+  highlightTitle: { color: colors.text, fontSize: 15, fontWeight: '700' },
+  highlightText: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 2 },
 })

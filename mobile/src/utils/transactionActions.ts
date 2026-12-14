@@ -1,8 +1,8 @@
 import { refreshWidgets } from '../services/widgets'
-import { deleteTransaction, errorMessage } from '../services/api'
+import { deleteTransaction, errorMessage, updateTransaction } from '../services/api'
 import { confirmDestructive } from './confirm'
 import { brl } from './format'
-import { tap, warning } from './haptics'
+import { success, tap, warning } from './haptics'
 import type { Transaction } from '../@types/api'
 
 /**
@@ -23,4 +23,19 @@ export function confirmDeleteTransaction(item: Transaction, onDone: () => void, 
       }
     })()
   })
+}
+
+/** Alterna a transação entre pendente e realizada (gesto de deslizar no extrato). */
+export function toggleTransactionStatus(item: Transaction, onDone: () => void, onError: (message: string) => void): void {
+  void (async () => {
+    try {
+      await updateTransaction(item.id, { status: item.status === 'pending' ? 'settled' : 'pending' })
+      void refreshWidgets().catch(() => {})
+      success()
+      onDone()
+    } catch (err) {
+      warning()
+      onError(errorMessage(err))
+    }
+  })()
 }

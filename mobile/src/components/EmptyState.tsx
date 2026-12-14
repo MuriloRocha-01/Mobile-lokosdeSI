@@ -4,21 +4,25 @@ import type { IconName } from '../utils/categoryIcons'
 import { radius } from '../config/theme'
 import type { ThemeColors } from '../config/theme'
 import { useTheme } from '../hooks/useTheme'
+import { LottieAnimation } from './LottieAnimation'
+import type { ANIMATIONS } from './LottieAnimation'
 
 interface Props {
   icon: IconName
+  /** Animação Lottie no lugar do ícone. */
+  animation?: keyof typeof ANIMATIONS
   title: string
   description: string
   action?: string
   onAction?: () => void
 }
 
-export function EmptyState({ icon, title, description, action, onAction }: Props) {
+export function EmptyState({ icon, animation, title, description, action, onAction }: Props) {
   const { colors } = useTheme()
   const styles = createStyles(colors)
   return (
     <View style={styles.card}>
-      <View style={styles.icon}><MaterialCommunityIcons name={icon} size={28} color={colors.primary} /></View>
+      {animation ? <LottieAnimation name={animation} size={132} loop /> : <View style={styles.icon}><MaterialCommunityIcons name={icon} size={28} color={colors.primary} /></View>}
       <Text style={styles.title}>{title}</Text>
       <Text style={styles.description}>{description}</Text>
       {action && onAction ? <Pressable onPress={onAction} accessibilityRole="button" style={({ pressed }) => [styles.action, pressed && { opacity: 0.75 }]}><Text style={styles.actionText}>{action}</Text></Pressable> : null}

@@ -17,11 +17,14 @@ import { TransactionRow } from '../components/TransactionRow'
 import { brl, monthTitle, todayIso } from '../utils/format'
 import { tap } from '../utils/haptics'
 import { IridescentBackdrop } from '../components/IridescentBackdrop'
+import { AnimatedLetters } from '../components/AnimatedLetters'
+import { AnimatedNumber } from '../components/AnimatedNumber'
+import { Carousel } from '../components/Carousel'
 import { EmptyState } from '../components/EmptyState'
 import { radius, shadow } from '../config/theme'
 import type { ThemeColors } from '../config/theme'
 import { useTheme } from '../hooks/useTheme'
-import { confirmDeleteTransaction } from '../utils/transactionActions'
+import { confirmDeleteTransaction, toggleTransactionStatus } from '../utils/transactionActions'
 import type { FinanceOverview, FinanceCard, FinanceSummary, Transaction } from '../@types/api'
 
 interface Props {
@@ -97,21 +100,36 @@ export function FinanceScreen({ refreshKey, notice, onNew, onOpenPlanning, onOpe
         <Pressable accessibilityRole="button" accessibilityLabel="Abrir meu perfil" onPress={onOpenAccount} style={styles.avatar}>
           {profile.photo ? <Image source={{ uri: profile.photo }} style={styles.avatarImage} /> : <Text style={styles.avatarLetter}>{profile.name.charAt(0).toUpperCase()}</Text>}
         </Pressable>
-        <View style={{ flex: 1 }}><Text style={styles.welcomeDate}>{dateBr(todayIso())}</Text><Text style={styles.greeting}>Olá, {profile.name.split(' ')[0]}</Text></View>
+        <View style={{ flex: 1 }}><Text style={styles.welcomeDate}>{dateBr(todayIso())}</Text><AnimatedLetters text={'Olá, ' + profile.name.split(' ')[0]} style={styles.greeting} /></View>
         <Pressable accessibilityRole="button" accessibilityLabel="Consultar extrato" onPress={() => onOpenExtrato('all', cardId)} style={styles.headerAction}><MaterialCommunityIcons name="text-box-search-outline" size={24} color={colors.text} /></Pressable>
       </View>
       <Text style={styles.subtitle}>{summary?.start && summary.end ? 'Ciclo · ' + dateBr(summary.start) + ' a ' + dateBr(summary.end) : ' '}</Text>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}><Chip label="Todos os cartões" selected={cardId === undefined} onPress={() => setCardId(undefined)} />{cards.map((card) => <Chip key={card.id} label={cardLabel(card)} selected={cardId === card.id} onPress={() => setCardId(card.id)} />)}</ScrollView>
+      {cards.length > 0 ? <Carousel
+        data={[null, ...cards]}
+        keyExtractor={(card) => String(card?.id ?? 'all')}
+        peek={64}
+        gap={10}
+        initialPage={Math.max(0, cards.findIndex(card => card.id === cardId) + 1)}
+        onPageChange={(index) => { tap(); setCardId(index === 0 ? undefined : cards[index - 1]?.id) }}
+        renderItem={(card) => (
+          <View style={styles.cardTile} accessibilityLabel={card ? cardLabel(card) : 'Todos os cartões'}>
+            <MaterialCommunityIcons name={card ? 'credit-card-outline' : 'credit-card-multiple-outline'} size={24} color={colors.primary} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.cardTileTitle} numberOfLines={1}>{card ? card.name : 'Todos os cartões'}</Text>
+              <Text style={styles.cardTileSub} numberOfLines={1}>{card ? (card.last_four ? '•••• ' + card.last_four : 'Sem final informado') : cards.length === 1 ? '1 cartão' : cards.length + ' cartões'}</Text>
+            </View>
+            {card && card.expense !== undefined ? <Text style={styles.cardTileValue} numberOfLines={1}>{brl(card.expense)}</Text> : null}
+          </View>
+        )}
+      /> : null}
       <Pressable onPress={open(() => onOpenBalance(cardId))} accessibilityRole="button" accessibilityLabel="Ver detalhes do saldo" style={({ pressed }) => [styles.balanceCard, pressed && styles.pressed]}>
         {mode === 'dark' ? <IridescentBackdrop /> : null}
         <View style={styles.cardTop}>
           <Text style={styles.balanceLabel}>Saldo realizado</Text>
           <MaterialCommunityIcons name="chevron-right" size={20} color={colors.faint} />
         </View>
-        <Text style={styles.balance} adjustsFontSizeToFit numberOfLines={1}>
-          {summary ? brl(summary.balance) : '—'}
-        </Text>
+        <AnimatedNumber value={summary?.balance} style={styles.balance} adjustsFontSizeToFit numberOfLines={1} />
         <View style={styles.balanceFooter}><Text style={styles.balanceHint}>Ver detalhes do saldo</Text><MaterialCommunityIcons name="arrow-top-right" size={18} color={colors.primary} /></View>
       </Pressable>
 
@@ -123,9 +141,7 @@ export function FinanceScreen({ refreshKey, notice, onNew, onOpenPlanning, onOpe
             <Text style={styles.cardLabel}>Receitas</Text>
             <MaterialCommunityIcons name="chevron-right" size={18} color={colors.faint} style={styles.miniChevron} />
           </View>
-          <Text style={[styles.miniValue, { color: colors.income }]} adjustsFontSizeToFit numberOfLines={1}>
-            {summary ? brl(summary.income) : '—'}
-          </Text>
+          <AnimatedNumber value={summary?.income} style={[styles.miniValue, { color: colors.income }]} adjustsFontSizeToFit numberOfLines={1} />
         </Pressable>
         <Pressable onPress={open(() => onOpenExtrato('expense', cardId, summary?.start, summary?.end))} accessibilityRole="button" accessibilityLabel="Ver as despesas do mês" style={({ pressed }) => [styles.miniCard, { borderColor: `${colors.expense}40` }, pressed && styles.pressed]}>
           <View style={styles.miniHead}>
@@ -133,9 +149,7 @@ export function FinanceScreen({ refreshKey, notice, onNew, onOpenPlanning, onOpe
             <Text style={styles.cardLabel}>Despesas</Text>
             <MaterialCommunityIcons name="chevron-right" size={18} color={colors.faint} style={styles.miniChevron} />
           </View>
-          <Text style={[styles.miniValue, { color: colors.expense }]} adjustsFontSizeToFit numberOfLines={1}>
-            {summary ? brl(summary.expense) : '—'}
-          </Text>
+          <AnimatedNumber value={summary?.expense} style={[styles.miniValue, { color: colors.expense }]} adjustsFontSizeToFit numberOfLines={1} />
         </Pressable>
       </View>
 
@@ -171,7 +185,7 @@ export function FinanceScreen({ refreshKey, notice, onNew, onOpenPlanning, onOpe
         stickySectionHeadersEnabled={false}
         renderSectionHeader={({ section }) => <TransactionDayHeader date={section.date} />}
         keyExtractor={(item) => String(item.id)}
-        renderItem={({ item }) => <TransactionRow item={item} onPress={() => onEdit(item)} onLongPress={() => confirmDeleteTransaction(item, () => void load(), setError)} />}
+        renderItem={({ item }) => <TransactionRow item={item} onPress={() => onEdit(item)} onLongPress={() => confirmDeleteTransaction(item, () => void load(), setError)} onToggleStatus={() => toggleTransactionStatus(item, () => void load(), setError)} onDelete={() => confirmDeleteTransaction(item, () => void load(), setError)} />}
         ListHeaderComponent={header}
         ListEmptyComponent={
           items === null && !error ? (
@@ -182,7 +196,7 @@ export function FinanceScreen({ refreshKey, notice, onNew, onOpenPlanning, onOpe
               <Text style={styles.errorAction}>Tocar para tentar de novo</Text>
             </Pressable>
           ) : (
-            <EmptyState icon="wallet-plus-outline" title="Tudo começa com um lançamento" description="Registre sua primeira receita ou despesa e acompanhe seu dinheiro por aqui." action="Adicionar transação" onAction={onNew} />
+            <EmptyState icon="wallet-plus-outline" animation="walletAddMoney" title="Tudo começa com um lançamento" description="Registre sua primeira receita ou despesa e acompanhe seu dinheiro por aqui." action="Adicionar transação" onAction={onNew} />
           )
         }
         contentContainerStyle={[styles.list, { paddingTop: insets.top + 24, paddingBottom: FAB_SIZE + 48 }]}
@@ -211,6 +225,10 @@ const createStyles = (colors: ThemeColors, dark: boolean) => StyleSheet.create({
   avatar: { width: 46, height: 46, borderRadius: 23, backgroundColor: colors.cardHigh, alignItems: 'center', justifyContent: 'center' },
   avatarImage: { width: 46, height: 46, borderRadius: 23 }, avatarLetter: { color: colors.text, fontSize: 22, fontWeight: '600' },
   welcomeDate: { color: colors.muted, fontSize: 12 }, greeting: { color: colors.text, fontSize: 19, fontWeight: '600', marginTop: 4 }, headerAction: { padding: 12 },
+  cardTile: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingHorizontal: 16, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+  cardTileTitle: { color: colors.text, fontSize: 15, fontWeight: '700' },
+  cardTileSub: { color: colors.muted, fontSize: 13, marginTop: 2 },
+  cardTileValue: { color: colors.expense, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] },
   balanceLabel: { color: colors.muted, fontSize: 14 }, balanceHint: { color: colors.faint, fontSize: 12 }, balanceFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 24 },
   categoriesCard: { backgroundColor: colors.card, borderRadius: radius.xl, padding: 16, gap: 14 },
   distribution: { flexDirection: 'row', borderRadius: 8, overflow: 'hidden', gap: 2 },
