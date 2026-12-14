@@ -85,3 +85,38 @@ export function planFinancialReminders(profile: { salary_day: number; bills_day:
   }
   return result.sort((a, b) => a.at.getTime() - b.at.getTime() || a.key.localeCompare(b.key))
 }
+
+/** Uma conta a pagar com data certa: lançamento pendente, ocorrência futura de uma conta fixa ou fatura de cartão. */
+export interface BillDue {
+  /** Identifica a conta + o dia, para não avisar duas vezes. */
+  key: string
+  title: string
+  amount: number
+  /** "2026-12-20" */
+  date: string
+  kind: 'bill' | 'invoice'
+}
+
+const BILL_EVE_HOUR = 9
+const money = (value: number) => 'R$ ' + Math.abs(value).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d),)/g, '.')
+
+/**
+ * Dois avisos por conta: na véspera (9h) e no dia do vencimento (8h). Só o que ainda está no futuro e dentro da janela.
+ * As chaves começam com `finance|`, então tocar no aviso abre a tela de Finanças.
+ */
+export function planBillReminders(bills: BillDue[], now: Date, through: Date): PlannedReminder[] {
+  const result: PlannedReminder[] = []
+  for (const bill of bills) {
+    const due = localDate(bill.date, null)
+    const eve = new Date(due.getFullYear(), due.getMonth(), due.getDate() - 1, BILL_EVE_HOUR)
+    const label = bill.kind === 'invoice' ? 'Fatura' : 'Conta'
+    const entries = [
+      { when: 'eve', at: eve, title: `${label} vence amanhã`, body: `${bill.title} · ${money(bill.amount)}` },
+      { when: 'day', at: due, title: `${label} vence hoje`, body: `${bill.title} · ${money(bill.amount)}. Confirme o pagamento depois de pagar.` },
+    ]
+    for (const entry of entries) {
+      if (entry.at.getTime() > now.getTime() + 5000 && entry.at <= through) result.push({ key: `finance|bill|${bill.key}|${entry.when}`, title: entry.title, body: entry.body, at: entry.at })
+    }
+  }
+  return result.sort((a, b) => a.at.getTime() - b.at.getTime() || a.key.localeCompare(b.key))
+}

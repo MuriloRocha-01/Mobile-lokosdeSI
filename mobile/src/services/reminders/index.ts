@@ -1,10 +1,11 @@
 import Constants from 'expo-constants'
 import { Platform } from 'react-native'
-import { listAgenda } from '../api'
+import { getFinanceOverview, getPlanning, listAgenda, listTransactions } from '../api'
 import { addDays, fromIso, todayIso } from '../../utils/format'
 import * as storage from '../storage'
 import type { FinancialProfile } from '../../@types/api'
-import { planFinancialReminders, planReminders } from './plan'
+import { planBillReminders, planFinancialReminders, planReminders } from './plan'
+import { collectBills } from './bills'
 
 const CHANNEL = 'lembretes'
 const WINDOW_DAYS = 45
@@ -62,8 +63,22 @@ async function doSync(): Promise<ReminderStatus> {
   const today = todayIso(), through = fromIso(addDays(today, WINDOW_DAYS + 1))
   const rows = await listAgenda(today, addDays(today, WINDOW_DAYS))
   if (!current()) return { enabled: false, permission: false, scheduled: 0 }
+  // Contas a vencer: se alguma das buscas falhar, os outros avisos seguem normalmente.
+  const [pending, overview, planning] = await Promise.allSettled([
+    listTransactions({ status: 'pending', type: 'expense', from: today, to: addDays(today, WINDOW_DAYS), limit: 100 }),
+    getFinanceOverview(today),
+    getPlanning(today),
+  ])
+  if (!current()) return { enabled: false, permission: false, scheduled: 0 }
+  const bills = collectBills({
+    today,
+    windowDays: WINDOW_DAYS,
+    pending: pending.status === 'fulfilled' ? pending.value.items : [],
+    fixed: overview.status === 'fulfilled' ? overview.value.subscriptions.filter(item => typeof item.starts === 'string') : [],
+    invoices: planning.status === 'fulfilled' ? planning.value.invoices : [],
+  })
   const now = new Date()
-  const plan = [...planReminders(rows, now, LIMIT), ...(financialProfile ? planFinancialReminders(financialProfile, now, through) : [])].sort((a, b) => a.at.getTime() - b.at.getTime() || a.key.localeCompare(b.key)).slice(0, LIMIT)
+  const plan = [...planReminders(rows, now, LIMIT), ...(financialProfile ? planFinancialReminders(financialProfile, now, through) : []), ...planBillReminders(bills, now, through)].sort((a, b) => a.at.getTime() - b.at.getTime() || a.key.localeCompare(b.key)).slice(0, LIMIT)
   await Notifications!.cancelAllScheduledNotificationsAsync()
   for (const reminder of plan) {
     if (!current()) break

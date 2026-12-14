@@ -25,3 +25,11 @@ for (const widgetName of ['FinanceSummary','FinanceAgenda']) {
   }
 }
 console.log('OK: renderizador real dos dois widgets, estados vazios, login e atalhos.')
+{
+  const upcoming = [{ title: 'Boleto internet', amount: 99.9, when: 'em 6 dias' }, { title: 'Fatura do cartão', amount: 800, when: 'amanhã' }]
+  for (const widgetName of ['FinanceSummary', 'FinanceAgenda']) {
+    const serialized = JSON.stringify(buildWidgetTree(FinancialWidget({ info: { widgetName, width: 280, height: 300 }, state: { token: 'test', data, upcoming, updated: '12:40' } })))
+    assert.ok(serialized.includes('Próximas contas') && serialized.includes('Boleto internet') && serialized.includes('em 6 dias · R$ 99,90') && serialized.includes('amanhã · R$ 800,00'))
+  }
+  console.log('OK: widget mostra o tempo que falta para as próximas contas.')
+}
