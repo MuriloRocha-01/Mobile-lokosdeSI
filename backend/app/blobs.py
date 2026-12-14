@@ -196,8 +196,10 @@ def get_store() -> BlobStore:
     global _store
     with _store_lock:
         if _store is None:
-            url = os.environ.get("SUPABASE_URL", "").strip()
-            key = os.environ.get("SUPABASE_SERVICE_KEY", "").strip()
+            # URL e chave nunca têm espaço: tira qualquer espaço/quebra de linha (colar em duas linhas é comum e
+            # faz o httpx recusar o cabeçalho com LocalProtocolError).
+            url = "".join(os.environ.get("SUPABASE_URL", "").split())
+            key = "".join(os.environ.get("SUPABASE_SERVICE_KEY", "").split())
             if url and key:
                 _store = SupabaseStore(url, key, os.environ.get("STORAGE_BUCKET", "lokos-files").strip() or "lokos-files")
             else:

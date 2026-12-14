@@ -202,6 +202,12 @@ class DiskStoreTests(unittest.TestCase):
             os.environ.update(SUPABASE_URL='https://x.supabase.test', SUPABASE_SERVICE_KEY='k')
             blobs.reset_store()
             self.assertIsInstance(blobs.get_store(), blobs.SupabaseStore)  # Supabase tem prioridade
+            # chave colada em duas linhas / com espaço: o cabeçalho não pode sair inválido (LocalProtocolError)
+            os.environ.update(SUPABASE_URL=' https://x.supabase.test\n', SUPABASE_SERVICE_KEY='sb_secret_ab\n cd ')
+            blobs.reset_store()
+            store = blobs.get_store()
+            self.assertEqual(store._client.headers['apikey'], 'sb_secret_abcd')
+            self.assertEqual(store._base, 'https://x.supabase.test/storage/v1')
         finally:
             for k, v in saved.items():
                 os.environ.pop(k, None)
