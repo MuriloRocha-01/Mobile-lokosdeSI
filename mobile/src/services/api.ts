@@ -1,4 +1,4 @@
-import type { AccountInput, FinanceAccount, FinanceTransfer, TransferInput, FinancialProfile, ProfileInput, FinanceCard, PaymentMethod, AgendaItem, AuthResult, AuthUser, Cashflow, FinanceSummary, Recurrence, Transaction, TransactionCategory, TransactionPage, TransactionRecurrence, TransactionType } from '../@types/api'
+import type { AccountInput, FinanceAccount, FinanceTransfer, InvoicePaid, NetWorth, TransferInput, FinancialProfile, ProfileInput, FinanceCard, PaymentMethod, AgendaItem, AuthResult, AuthUser, Cashflow, FinanceSummary, Recurrence, Transaction, TransactionCategory, TransactionPage, TransactionRecurrence, TransactionType } from '../@types/api'
 
 /** Erro com uma mensagem pronta para mostrar (em português). */
 export class ApiError extends Error {
@@ -134,7 +134,16 @@ export const getAccounts = (includeArchived = false): Promise<FinanceAccount[]> 
 export const createAccount = (input: AccountInput): Promise<FinanceAccount> => request('/finance/accounts', post(input))
 export const updateAccount = (id: number, changes: Partial<AccountInput> & { is_default?: boolean; archived?: boolean }): Promise<FinanceAccount> => request('/finance/accounts/' + id, { method: 'PUT', body: JSON.stringify(changes) })
 export const deleteAccount = (id: number): Promise<void> => request('/finance/accounts/' + id, { method: 'DELETE' })
-export const getTransfers = (limit = 30): Promise<FinanceTransfer[]> => request('/finance/transfers?limit=' + limit)
+export const getNetWorth = (): Promise<NetWorth> => request('/finance/net-worth')
+export const setCardAccount = (cardId: number, accountId: number | null): Promise<FinanceCard> => request('/finance/cards/' + cardId, { method: 'PUT', body: JSON.stringify({ account_id: accountId }) })
+export const payInvoice = (cardId: number, input: { month: string; account_id?: number; date?: string }): Promise<InvoicePaid> => request('/finance/planning/cards/' + cardId + '/pay-invoice', post(input))
+export const getTransfers = (limit = 30, range: { from?: string; to?: string } = {}): Promise<FinanceTransfer[]> => {
+  const query = new URLSearchParams({ limit: String(limit) })
+  if (range.from) query.set('from', range.from)
+  if (range.to) query.set('to', range.to)
+  return request('/finance/transfers?' + query.toString())
+}
+export const updateTransfer = (id: number, input: Partial<TransferInput>): Promise<FinanceTransfer> => request('/finance/transfers/' + id, { method: 'PUT', body: JSON.stringify(input) })
 export const createTransfer = (input: TransferInput): Promise<FinanceTransfer> => request('/finance/transfers', post(input))
 export const deleteTransfer = (id: number): Promise<void> => request('/finance/transfers/' + id, { method: 'DELETE' })
 export const getCycleSummary = (today: string, cardId?: number): Promise<FinanceSummary> => request('/finance/summary?cycle=true&today=' + today + (cardId !== undefined ? '&card_id=' + cardId : ''))

@@ -82,6 +82,8 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
   // Contas: o seletor só aparece com mais de uma conta ativa; sem escolha, o servidor usa a conta padrão.
   const [accounts, setAccounts] = useState<FinanceAccount[]>([])
   const [accountId, setAccountId] = useState<number | null>(transaction?.account_id ?? null)
+  // Em um lançamento novo, a conta só vai para o servidor se a pessoa escolheu: sem escolha vale a conta do cartão (ou a padrão).
+  const [accountTouched, setAccountTouched] = useState(false)
   useEffect(() => {
     let alive = true
     void getAccounts().then(list => {
@@ -91,6 +93,11 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
     }).catch(() => {})
     return () => { alive = false }
   }, [])
+  useEffect(() => {
+    if (transaction || accountTouched) return
+    const linked = cards.find(card => card.id === cardId)?.account_id
+    setAccountId(linked != null && accounts.some(account => account.id === linked) ? linked : accounts.find(account => account.is_default)?.id ?? null)
+  }, [cardId, cards, accounts, accountTouched, transaction])
   const [parcelled, setParcelled] = useState(false)
   const [countText, setCountText] = useState('12')
   const [withInterest, setWithInterest] = useState(false)
@@ -212,7 +219,7 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
       payment_method: method,
       card_id: method === 'cash' || !method ? null : cardId,
       // Ao editar, só envia se a conta mudou (a original pode estar arquivada e o servidor não aceitaria reenviá-la).
-      ...(accountId !== null && accountId !== (transaction?.account_id ?? null) ? { account_id: accountId } : {}),
+      ...(accountId !== null && (transaction ? accountId !== (transaction.account_id ?? null) : accountTouched) ? { account_id: accountId } : {}),
       ...(isGeneratedOccurrence || isInstallment ? {} : { recurrence, recurrence_until: repeating ? until : null }),
     }
     try {
@@ -341,7 +348,7 @@ export function NewTransactionScreen({ transaction = null, initialType = 'expens
         {requiresCard(method) && cardId === null && <Text style={styles.hint}>Selecione um cartão para continuar.</Text>}
         {accounts.length > 1 && <>
           <Text style={styles.label}>Conta</Text>
-          <View style={styles.chips}>{accounts.map(account => <Chip key={account.id} label={account.name} selected={accountId === account.id} onPress={() => setAccountId(account.id)} />)}</View>
+          <View style={styles.chips}>{accounts.map(account => <Chip key={account.id} label={account.name} selected={accountId === account.id} onPress={() => { setAccountId(account.id); setAccountTouched(true) }} />)}</View>
         </>}
         {/* Data */}
         <Text style={styles.label}>Data</Text>

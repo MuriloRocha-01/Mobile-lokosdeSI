@@ -29,7 +29,11 @@
     "react-native-web": "^0.21.2"
   },
   "devDependencies": {
+    "@testing-library/react-native": "^14.1.1",
+    "@types/jest": "29.5.14",
     "@types/react": "~19.2.2",
+    "jest": "~29.7.0",
+    "jest-expo": "~57.0.6",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -38,7 +42,23 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "check:import": "node scripts/check-import.cjs",
-    "test": "node tests/confirmation.cjs && node tests/finance.cjs && node tests/planning.cjs && node tests/session.cjs && node tests/widgets.cjs && node tests/quickEntry.cjs && node tests/search.cjs && node tests/whatif.cjs && node tests/bills.cjs"
+    "test": "node tests/confirmation.cjs && node tests/finance.cjs && node tests/planning.cjs && node tests/session.cjs && node tests/widgets.cjs && node tests/quickEntry.cjs && node tests/search.cjs && node tests/whatif.cjs && node tests/bills.cjs && node tests/statementTransfers.cjs && jest",
+    "test:screens": "jest"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "minimatch": "^11.0.13",
+    "glob": "^14.0.9",
+    "css-what": "^8.1.0"
+  },
+  "jest": {
+    "preset": "jest-expo",
+    "testMatch": [
+      "<rootDir>/tests/screens/**/*.test.tsx"
+    ],
+    "setupFilesAfterEnv": [
+      "<rootDir>/tests/screens/setup.ts"
+    ],
+    "testTimeout": 30000
+  }
 }

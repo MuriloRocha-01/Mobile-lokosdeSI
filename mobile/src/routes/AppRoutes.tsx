@@ -213,7 +213,7 @@ function Main() {
             onOpenCategory={(categoryId, from, to, cardId) => { setExtrato({ type: 'expense', status: 'settled', categoryId, cardId, period: from && to ? 'custom' : 'month', from, to }); setTab('extrato') }}
           />
         ) : tab === 'extrato' ? (
-          <ExtratoScreen filter={extrato} onFilterChange={setExtrato} refreshKey={financeKey} notice={notice} onEdit={setEditingTransaction} />
+          <ExtratoScreen filter={extrato} onFilterChange={setExtrato} refreshKey={financeKey} notice={notice} onEdit={setEditingTransaction} onTransfersChanged={() => setFinanceKey(key => key + 1)} />
         ) : tab === 'agenda' ? (
           <AgendaScreen refreshKey={agendaKey} notice={notice} onNew={() => setCreating('agenda')} onChanged={agendaChanged} />
         ) : (

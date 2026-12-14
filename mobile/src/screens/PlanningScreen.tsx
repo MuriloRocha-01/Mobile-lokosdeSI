@@ -4,7 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { errorMessage, getPlanning, removeBudget, saveBudget, saveCardCycle } from '../services/api'
+import { errorMessage, getAccounts, getPlanning, removeBudget, saveBudget, saveCardCycle } from '../services/api'
+import { InvoicePayModal } from '../components/InvoicePayModal'
+import type { InvoiceToPay } from '../components/InvoicePayModal'
 import { dateBr, parseAmountText } from '../utils/calendarUtils'
 import { CategoryBadge } from '../components/CategoryBadge'
 import { Chip } from '../components/Chip'
@@ -15,7 +17,7 @@ import { confirmDestructive } from '../utils/confirm'
 import { brl, monthTitle, todayIso } from '../utils/format'
 import type { ThemeColors } from '../config/theme'
 import { useTheme } from '../hooks/useTheme'
-import type { PlanningData } from '../@types/api'
+import type { FinanceAccount, PlanningData } from '../@types/api'
 
 type Editor = { kind: 'budget' | 'card'; id: number; name: string }
 export function PlanningScreen({ onClose, onOpen, onNew, onChanged }: { onClose: () => void; onOpen: (item: Transaction) => void; onNew: () => void; onChanged: () => void }) {
@@ -34,8 +36,11 @@ export function PlanningScreen({ onClose, onOpen, onNew, onChanged }: { onClose:
   const [second, setSecond] = useState('')
   const [saving, setSaving] = useState(false)
   const [editError, setEditError] = useState('')
+  const [accounts, setAccounts] = useState<FinanceAccount[]>([])
+  const [paying, setPaying] = useState<InvoiceToPay | null>(null)
   const load = useCallback(async () => {
     setLoading(true); setError('')
+    void getAccounts().then(setAccounts).catch(() => undefined) // só para o nome da conta e o pagamento da fatura
     try { setData(await getPlanning(todayIso())) } catch (err) { setError(errorMessage(err)) }
     finally { setLoading(false) }
   }, [])
@@ -103,11 +108,12 @@ export function PlanningScreen({ onClose, onOpen, onNew, onChanged }: { onClose:
           const invoice = data.invoices.find(item => item.card_id === card.id && item.month === month)
           return <View key={card.id} style={s.card}>
             <View style={s.between}><Text style={[s.heading, { flex: 1 }]}>{card.name}{card.last_four ? ' · ' + card.last_four : ''}</Text><Pressable style={s.button} accessibilityRole="button" accessibilityLabel={'Configurar fatura ' + card.name} onPress={() => open({ kind: 'card', id: card.id, name: card.name }, card.closing_day?.toString() ?? '', card.due_day?.toString() ?? '')}><MaterialCommunityIcons name="pencil-outline" size={20} color={colors.text} /></Pressable></View>
-            {card.closing_day ? <><Text style={s.hint}>Fecha dia {card.closing_day} · vence dia {card.due_day}</Text><Text style={s.amount}>{brl(invoice?.total ?? 0)}</Text>{invoice && <Text style={s.hint}>Vencimento: {dateBr(invoice.due)}</Text>}{!invoice?.items.length && <Text style={s.hint}>Nenhuma despesa prevista nesta fatura.</Text>}{invoice?.items.map((item, index) => <View key={index} style={s.divider}><Text style={s.text}>{item.description}</Text><View style={s.between}><Text style={s.hint}>{dateBr(item.date)}{item.projected || item.status === 'pending' ? ' · Pendente' : ' · Paga'}</Text><Text style={s.expense}>{brl(item.amount)}</Text></View></View>)}</> : <Pressable accessibilityRole="button" onPress={() => open({ kind: 'card', id: card.id, name: card.name })}><Text style={s.text}>Configurar fechamento e vencimento →</Text></Pressable>}
+            {card.closing_day ? <><Text style={s.hint}>Fecha dia {card.closing_day} · vence dia {card.due_day}</Text><Text style={s.amount}>{brl(invoice?.total ?? 0)}</Text>{invoice && <Text style={s.hint}>Vencimento: {dateBr(invoice.due)}</Text>}{(() => { const pending = invoice?.items.filter(item => !item.projected && item.status === 'pending') ?? []; const owed = pending.reduce((sum, item) => sum + item.amount, 0); const account = accounts.find(item => item.id === card.account_id); return <>{account ? <Text style={s.hint}>Paga com: {account.name}</Text> : null}{pending.length > 0 ? <Pressable accessibilityRole="button" accessibilityLabel={'Pagar fatura ' + card.name} style={s.save} onPress={() => setPaying({ cardId: card.id, cardName: card.name, cardAccountId: card.account_id ?? null, month, count: pending.length, total: owed })}><Text style={s.saveText}>Pagar fatura · {brl(owed)}</Text></Pressable> : invoice && invoice.items.length > 0 && invoice.items.every(item => !item.projected && item.status === 'settled') ? <Text style={s.hint}>Fatura paga.</Text> : null}</> })()}{!invoice?.items.length && <Text style={s.hint}>Nenhuma despesa prevista nesta fatura.</Text>}{invoice?.items.map((item, index) => <View key={index} style={s.divider}><Text style={s.text}>{item.description}</Text><View style={s.between}><Text style={s.hint}>{dateBr(item.date)}{item.projected || item.status === 'pending' ? ' · Pendente' : ' · Paga'}</Text><Text style={s.expense}>{brl(item.amount)}</Text></View></View>)}</> : <Pressable accessibilityRole="button" onPress={() => open({ kind: 'card', id: card.id, name: card.name })}><Text style={s.text}>Configurar fechamento e vencimento →</Text></Pressable>}
           </View>
         })}
       </>}
     </ScrollView>
+    <InvoicePayModal invoice={paying} accounts={accounts} onClose={() => setPaying(null)} onPaid={() => { setPaying(null); void load(); onChanged() }} />
     <Modal transparent visible={editor !== null} animationType="slide" onRequestClose={() => { if (!saving) setEditor(null) }}>
       <View style={s.backdrop}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[s.sheet, { paddingBottom: insets.bottom + 24 }]} style={{ maxHeight: '85%', flexGrow: 0 }}>
         <View style={s.between}><Text style={[s.heading, { flex: 1 }]}>{editor?.name}</Text><Pressable disabled={saving} accessibilityRole="button" accessibilityLabel="Fechar edição" style={s.button} onPress={() => setEditor(null)}><MaterialCommunityIcons name="close" size={22} color={colors.text} /></Pressable></View>

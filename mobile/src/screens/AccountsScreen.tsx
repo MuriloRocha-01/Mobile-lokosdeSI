@@ -4,8 +4,9 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, Vie
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AccountFormModal } from '../components/AccountFormModal'
 import { EmptyState } from '../components/EmptyState'
+import { NetWorthCard } from '../components/NetWorthCard'
 import { TransferFormModal } from '../components/TransferFormModal'
-import { deleteTransfer, errorMessage, getAccounts, getTransfers } from '../services/api'
+import { deleteTransfer, errorMessage, getAccounts, getNetWorth, getTransfers } from '../services/api'
 import { dateBr } from '../utils/calendarUtils'
 import { confirmDestructive } from '../utils/confirm'
 import { accountKind } from '../utils/accounts'
@@ -13,7 +14,7 @@ import { brl } from '../utils/format'
 import { radius, shadow } from '../config/theme'
 import type { ThemeColors } from '../config/theme'
 import { useTheme } from '../hooks/useTheme'
-import type { FinanceAccount, FinanceTransfer } from '../@types/api'
+import type { FinanceAccount, FinanceTransfer, NetWorth } from '../@types/api'
 
 /** "Minhas contas": onde está o seu dinheiro (bancos, carteira, dinheiro vivo) e o saldo de cada uma. */
 export function AccountsScreen({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
@@ -26,10 +27,13 @@ export function AccountsScreen({ onClose, onChanged }: { onClose: () => void; on
   const [editing, setEditing] = useState<FinanceAccount | null>(null)
   const [formOpen, setFormOpen] = useState(false)
   const [transfers, setTransfers] = useState<FinanceTransfer[]>([])
+  const [worth, setWorth] = useState<NetWorth | null>(null)
   const [transferOpen, setTransferOpen] = useState(false)
+  const [editingTransfer, setEditingTransfer] = useState<FinanceTransfer | null>(null)
 
   const load = useCallback(async () => {
     setError('')
+    void getNetWorth().then(setWorth).catch(() => setWorth(null)) // extra: se falhar, o resto da tela continua
     try {
       const [list, recent] = await Promise.all([getAccounts(true), getTransfers(20)])
       setAccounts(list); setTransfers(recent)
@@ -37,7 +41,7 @@ export function AccountsScreen({ onClose, onChanged }: { onClose: () => void; on
   }, [])
   useEffect(() => { void load() }, [load])
 
-  const transferred = () => { setTransferOpen(false); void load(); onChanged() }
+  const transferred = () => { setTransferOpen(false); setEditingTransfer(null); void load(); onChanged() }
   const undo = (transfer: FinanceTransfer) => confirmDestructive('Desfazer transferência?', `${brl(transfer.amount)} volta para a conta de origem.`, 'Desfazer', () => {
     void deleteTransfer(transfer.id).then(() => { void load(); onChanged() }).catch(err => setError(errorMessage(err)))
   })
@@ -62,6 +66,8 @@ export function AccountsScreen({ onClose, onChanged }: { onClose: () => void; on
           <Text style={[styles.totalValue, total < 0 && { color: colors.expense }]} adjustsFontSizeToFit numberOfLines={1}>{accounts ? brl(total) : '—'}</Text>
           <Text style={styles.hint}>Realizado até hoje, com o saldo inicial de cada conta.</Text>
         </View>
+
+        <NetWorthCard worth={worth} />
 
         {error ? <Text style={styles.error} accessibilityRole="alert">{error}</Text> : null}
         {!accounts && !error ? <ActivityIndicator color={colors.muted} style={{ marginTop: 24 }} /> : null}
@@ -106,12 +112,14 @@ export function AccountsScreen({ onClose, onChanged }: { onClose: () => void; on
             <Text style={styles.section}>Transferências recentes</Text>
             {transfers.map(transfer => (
               <View key={transfer.id} style={styles.transferRow}>
-                <MaterialCommunityIcons name="swap-horizontal" size={22} color={colors.muted} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.name} numberOfLines={1}>{nameOf(transfer.from_account_id)} → {nameOf(transfer.to_account_id)}</Text>
-                  <Text style={styles.sub} numberOfLines={1}>{dateBr(transfer.date)}{transfer.status === 'pending' ? ' · agendada' : ''}{transfer.description ? ' · ' + transfer.description : ''}</Text>
-                </View>
-                <Text style={styles.balance}>{brl(transfer.amount)}</Text>
+                <Pressable onPress={() => setEditingTransfer(transfer)} accessibilityRole="button" accessibilityLabel={`Editar transferência de ${nameOf(transfer.from_account_id)} para ${nameOf(transfer.to_account_id)}`} style={styles.transferBody}>
+                  <MaterialCommunityIcons name="swap-horizontal" size={22} color={colors.muted} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.name} numberOfLines={1}>{nameOf(transfer.from_account_id)} → {nameOf(transfer.to_account_id)}</Text>
+                    <Text style={styles.sub} numberOfLines={1}>{dateBr(transfer.date)}{transfer.status === 'pending' ? ' · agendada' : ''}{transfer.description ? ' · ' + transfer.description : ''}</Text>
+                  </View>
+                  <Text style={styles.balance}>{brl(transfer.amount)}</Text>
+                </Pressable>
                 <Pressable onPress={() => undo(transfer)} accessibilityRole="button" accessibilityLabel="Desfazer transferência" style={styles.iconButton}><MaterialCommunityIcons name="undo-variant" size={20} color={colors.muted} /></Pressable>
               </View>
             ))}
@@ -119,6 +127,7 @@ export function AccountsScreen({ onClose, onChanged }: { onClose: () => void; on
         ) : null}
       </ScrollView>
       {active.length > 1 ? <TransferFormModal visible={transferOpen} accounts={active} onClose={() => setTransferOpen(false)} onSaved={transferred} /> : null}
+      {editingTransfer ? <TransferFormModal visible accounts={accounts?.filter(account => !account.archived || account.id === editingTransfer.from_account_id || account.id === editingTransfer.to_account_id) ?? active} transfer={editingTransfer} onClose={() => setEditing(null)} onSaved={transferred} /> : null}
       <AccountFormModal visible={formOpen} account={editing} onClose={() => { setFormOpen(false); setEditing(null) }} onSaved={changed} onDeleted={changed} />
     </View>
   )
@@ -148,6 +157,7 @@ const createStyles = (colors: ThemeColors) => StyleSheet.create({
   section: { color: colors.text, fontSize: 16, fontWeight: '700' },
   transfer: { minHeight: 50, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   transferText: { color: colors.primary, fontSize: 15, fontWeight: '700' },
+  transferBody: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60 },
   transferRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingHorizontal: 14, borderRadius: radius.lg, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
   addText: { color: colors.onPrimary, fontSize: 16, fontWeight: '700' },
 })

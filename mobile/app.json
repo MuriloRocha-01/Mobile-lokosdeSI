@@ -2,7 +2,7 @@
   "expo": {
     "name": "Lokos de S.I",
     "slug": "ecossitema-murilo-mobile",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "orientation": "portrait",
     "icon": "./src/assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -17,7 +17,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "br.com.murilo.ecossistema",
-      "versionCode": 8,
+      "versionCode": 9,
       "permissions": [
         "REQUEST_INSTALL_PACKAGES"
       ]

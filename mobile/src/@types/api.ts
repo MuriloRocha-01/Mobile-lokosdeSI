@@ -143,6 +143,18 @@ export interface FinanceAccount {
   balance: number
 }
 
+/** Patrimônio líquido: o que está guardado (contas e investimentos) menos o que falta pagar no cartão. */
+export interface NetWorth {
+  accounts_total: number
+  investments_total: number
+  debts_total: number
+  net_worth: number
+  accounts: { id: number; name: string; kind: AccountKind; archived: boolean; balance: number }[]
+  debts: { card_id: number; name: string; last_four: string; total: number }[]
+}
+
+export interface InvoicePaid { card_id: number; month: string; paid: number; total: number; account_id: number; date: string }
+
 /** Dinheiro que mudou de uma conta sua para outra. Não é receita nem despesa. */
 export interface FinanceTransfer {
   id: number
@@ -161,6 +173,9 @@ export interface TransferInput {
   to_account_id: number
   amount: number
   description?: string
+  /** "2026-09-20"; vazio = hoje */
+  date?: string
+  status?: 'pending' | 'settled'
 }
 
 export interface AccountInput {
@@ -170,7 +185,7 @@ export interface AccountInput {
   opening_balance: number
 }
 
-export interface FinanceCard { id: number; name: string; last_four: string; income?: number; expense?: number; balance?: number }
+export interface FinanceCard { id: number; name: string; last_four: string; /** conta que paga a fatura */ account_id?: number | null; income?: number; expense?: number; balance?: number }
 export interface FinancialProfile { name: string; salary_day: number; bills_day: number; cycle_day: number; photo: string | null }
 export interface ProfileInput extends FinancialProfile { card?: { name: string; last_four: string } }
 export interface CardShare { card_id: number; name: string; last_four: string; total: number; percent: number }
@@ -178,7 +193,7 @@ export interface PlanningData {
   today: string; opening: number
   forecast: { month: string; income: number; expense: number; balance: number }[]
   budgets: { category_id: number; name: string; icon: string; color: string; limit: number | null; spent: number }[]
-  cards: { id: number; name: string; last_four: string; closing_day: number | null; due_day: number | null }[]
+  cards: { id: number; name: string; last_four: string; account_id?: number | null; closing_day: number | null; due_day: number | null }[]
   invoices: { card_id: number; month: string; due: string; total: number; items: { id: number | null; description: string; date: string; amount: number; projected: boolean; status?: 'pending' | 'settled' }[] }[]
 }
 

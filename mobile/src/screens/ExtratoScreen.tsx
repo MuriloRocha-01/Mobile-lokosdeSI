@@ -1,4 +1,8 @@
-import { transactionSections } from '../utils/transactionSections'
+import { isTransfer, searchTransfers, statementSections } from '../utils/statementTransfers'
+import type { StatementEntry } from '../utils/statementTransfers'
+import { TransferRow } from '../components/TransferRow'
+import { TransferFormModal } from '../components/TransferFormModal'
+import { confirmDestructive } from '../utils/confirm'
 import { searchTransactions } from '../utils/searchTransactions'
 import { TransactionDayHeader } from '../components/TransactionDayHeader'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
@@ -7,7 +11,7 @@ import { ActivityIndicator, SectionList, Modal, Pressable, RefreshControl, Scrol
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { dateBr, resolvePeriod, shiftMonth } from '../utils/calendarUtils'
 import type { ExtratoFilter, ExtratoPeriod, ExtratoType } from '../utils/calendarUtils'
-import { errorMessage, getCashflow, getCategories, getCards, listTransactions } from '../services/api'
+import { deleteTransfer, errorMessage, getAccounts, getCashflow, getCategories, getCards, getTransfers, listTransactions } from '../services/api'
 import { CategoryBadge } from '../components/CategoryBadge'
 import { PAYMENT_METHODS, cardLabel, paymentLabel } from '../utils/payment'
 import { Chip } from '../components/Chip'
@@ -22,7 +26,7 @@ import { radius } from '../config/theme'
 import type { ThemeColors } from '../config/theme'
 import { useTheme } from '../hooks/useTheme'
 import { confirmDeleteTransaction, toggleTransactionStatus } from '../utils/transactionActions'
-import type { Cashflow, FinanceCard, Transaction, TransactionCategory } from '../@types/api'
+import type { Cashflow, FinanceAccount, FinanceCard, FinanceTransfer, Transaction, TransactionCategory } from '../@types/api'
 
 const PAGE_SIZE = 50
 
@@ -46,10 +50,12 @@ interface Props {
   refreshKey: number
   notice: string
   onEdit: (transaction: Transaction) => void
+  /** Desfazer ou editar uma transferência muda os saldos: avisa o `Main`, que atualiza as outras abas (e este extrato). */
+  onTransfersChanged: () => void
 }
 
 /** Extrato por mês, ano ou intervalo de dias, filtrado por tipo e categoria. */
-export function ExtratoScreen({ filter, onFilterChange, refreshKey, notice, onEdit }: Props) {
+export function ExtratoScreen({ filter, onFilterChange, refreshKey, notice, onEdit, onTransfersChanged }: Props) {
   const { colors } = useTheme()
   const styles = createStyles(colors)
   const insets = useSafeAreaInsets()
@@ -65,6 +71,9 @@ export function ExtratoScreen({ filter, onFilterChange, refreshKey, notice, onEd
   const [categoryOpen, setCategoryOpen] = useState(false)
   const [categoryError, setCategoryError] = useState('')
   const [query, setQuery] = useState('')
+  const [transfers, setTransfers] = useState<FinanceTransfer[]>([])
+  const [accounts, setAccounts] = useState<FinanceAccount[]>([])
+  const [editingTransfer, setEditingTransfer] = useState<FinanceTransfer | null>(null)
   const searching = query.trim().length > 0
   const requestId = useRef(0)
   const loadingMore = useRef(false)
@@ -72,6 +81,8 @@ export function ExtratoScreen({ filter, onFilterChange, refreshKey, notice, onEd
 
   const range = useMemo(() => resolvePeriod(filter, todayIso()), [filter])
   const typeParam = filter.type === 'all' ? undefined : filter.type
+  // Transferência não tem tipo, categoria, forma de pagamento nem cartão: com qualquer um desses filtros ela não entra.
+  const showTransfers = filter.type === 'all' && filter.categoryId === undefined && !filter.paymentMethod && filter.cardId === undefined
 
   const loadCategories = useCallback(async () => {
     setCategoryError('')
@@ -79,15 +90,18 @@ export function ExtratoScreen({ filter, onFilterChange, refreshKey, notice, onEd
     catch (err) { setCategoryError(errorMessage(err)) }
   }, [])
   useEffect(() => { void loadCategories() }, [loadCategories, refreshKey])
+  useEffect(() => { void getAccounts(true).then(setAccounts).catch(() => undefined) }, [refreshKey])
 
   const load = useCallback(async () => {
     const id = ++requestId.current // respostas de um filtro antigo (trocado rápido) são descartadas
     setError('')
-    const [page, flow] = await Promise.allSettled([
+    const [page, flow, moved] = await Promise.allSettled([
       listTransactions({ limit: PAGE_SIZE, offset: 0, from: range.from, to: range.to, type: typeParam, category_id: filter.categoryId, payment_method: filter.paymentMethod, card_id: filter.cardId, status: filter.status }),
       getCashflow(range.from, range.to, { by_settlement: filter.status === 'settled', type: typeParam, category_id: filter.categoryId, payment_method: filter.paymentMethod, card_id: filter.cardId, status: filter.status ?? 'all' }),
+      showTransfers ? getTransfers(500, { from: range.from, to: range.to }) : Promise.resolve<FinanceTransfer[]>([]),
     ])
     if (id !== requestId.current) return
+    setTransfers(moved.status === 'fulfilled' ? moved.value : []) // erro nas transferências não esvazia a lista
     if (page.status === 'fulfilled') {
       setItems(page.value.items)
       setTotal(page.value.total)
@@ -95,7 +109,7 @@ export function ExtratoScreen({ filter, onFilterChange, refreshKey, notice, onEd
       setError(errorMessage(page.reason))
     }
     setTotals(flow.status === 'fulfilled' ? flow.value : null) // erro nos totais não esvazia a lista
-  }, [range.from, range.to, typeParam, filter.categoryId, filter.paymentMethod, filter.cardId, filter.status])
+  }, [range.from, range.to, typeParam, filter.categoryId, filter.paymentMethod, filter.cardId, filter.status, showTransfers])
 
   useEffect(() => {
     const key = `${range.from}|${range.to}|${typeParam ?? ''}|${filter.categoryId ?? ''}|${filter.paymentMethod ?? ''}|${filter.cardId ?? ''}|${filter.status ?? ''}`
@@ -155,6 +169,15 @@ export function ExtratoScreen({ filter, onFilterChange, refreshKey, notice, onEd
 
   const visible = useMemo(() => searchTransactions(items ?? [], query), [items, query])
   const searchDone = items !== null && items.length >= total
+  const nameOf = (id: number) => accounts.find(account => account.id === id)?.name ?? 'Conta'
+  const shownTransfers = useMemo(
+    () => searchTransfers(transfers.filter(transfer => !filter.status || transfer.status === filter.status), query, (id) => accounts.find(account => account.id === id)?.name ?? 'Conta'),
+    [transfers, filter.status, query, accounts],
+  )
+  const sections = useMemo(() => statementSections(visible, shownTransfers, filter.status === 'settled', items !== null && items.length >= total), [visible, shownTransfers, filter.status, items, total])
+  const undoTransfer = (transfer: FinanceTransfer) => confirmDestructive('Desfazer transferência?', `${brl(transfer.amount)} volta para ${nameOf(transfer.from_account_id)}.`, 'Desfazer', () => {
+    void deleteTransfer(transfer.id).then(onTransfersChanged).catch(err => setError(errorMessage(err)))
+  })
 
   const header = (
     <View style={styles.header}>
@@ -201,11 +224,11 @@ export function ExtratoScreen({ filter, onFilterChange, refreshKey, notice, onEd
   return (
     <View style={styles.screen}>
       <SectionList
-        sections={transactionSections(visible, filter.status === 'settled')}
+        sections={sections}
         stickySectionHeadersEnabled={false}
         renderSectionHeader={({ section }) => <TransactionDayHeader date={section.date} />}
-        keyExtractor={(item) => String(item.id)}
-        renderItem={({ item }) => <TransactionRow item={item} onPress={() => onEdit(item)} onLongPress={() => confirmDeleteTransaction(item, () => void load(), setError)} onToggleStatus={() => toggleTransactionStatus(item, () => void load(), setError)} onDelete={() => confirmDeleteTransaction(item, () => void load(), setError)} />}
+        keyExtractor={(item: StatementEntry) => (isTransfer(item) ? 't' : 'x') + item.id}
+        renderItem={({ item }) => isTransfer(item) ? <TransferRow transfer={item} fromName={nameOf(item.from_account_id)} toName={nameOf(item.to_account_id)} onPress={() => setEditingTransfer(item)} onLongPress={() => undoTransfer(item)} /> : <TransactionRow item={item} onPress={() => onEdit(item)} onLongPress={() => confirmDeleteTransaction(item, () => void load(), setError)} onToggleStatus={() => toggleTransactionStatus(item, () => void load(), setError)} onDelete={() => confirmDeleteTransaction(item, () => void load(), setError)} />}
         ListHeaderComponent={header}
         ListEmptyComponent={
           error ? (
@@ -227,6 +250,7 @@ export function ExtratoScreen({ filter, onFilterChange, refreshKey, notice, onEd
       />
 
       <NoticeBanner notice={notice || (items !== null ? error : '')} />
+      {editingTransfer ? <TransferFormModal visible accounts={accounts.filter(account => !account.archived || account.id === editingTransfer.from_account_id || account.id === editingTransfer.to_account_id)} transfer={editingTransfer} onClose={() => setEditingTransfer(null)} onSaved={() => { setEditingTransfer(null); onTransfersChanged() }} /> : null}
       <Modal visible={filtersOpen} transparent animationType="slide" onRequestClose={() => setFiltersOpen(false)}>
         <View style={styles.backdrop}><View style={[styles.categorySheet, { maxHeight: '90%', paddingBottom: Math.max(insets.bottom, 16), marginTop: insets.top + 16 }]}>
           <View style={styles.titleRow}><Text style={styles.periodTitle}>Filtros</Text><Pressable accessibilityRole="button" accessibilityLabel="Fechar filtros" style={styles.stepButton} onPress={() => setFiltersOpen(false)}><MaterialCommunityIcons name="close" size={20} color={colors.text} /></Pressable></View>
