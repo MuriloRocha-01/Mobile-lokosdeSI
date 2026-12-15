@@ -16,6 +16,7 @@ from .routers import (
     auth_routes,
     finance_routes,
     planning_routes,
+    pluggy_routes,
     profile_routes,
     github_routes,
     notes_routes,
@@ -30,11 +31,12 @@ class _HideStreamToken(logging.Filter):
     """O token de login vai na URL do /stream (?token=...): o log de acessos não deve gravá-lo."""
 
     _PATTERN = re.compile(r"([?&]token=)[^&\s\"]+")
+    _WEBHOOK = re.compile(r"(/pluggy/webhook/)[^/?\s\"]+")  # o segredo do webhook da Pluggy vai no caminho
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple) and len(record.args) >= 3:
             args = list(record.args)
-            args[2] = self._PATTERN.sub(r"\1***", str(args[2]))
+            args[2] = self._WEBHOOK.sub(r"\1***", self._PATTERN.sub(r"\1***", str(args[2])))
             record.args = tuple(args)
         return True
 
@@ -72,6 +74,8 @@ app.include_router(agenda_routes.router, dependencies=protected)
 app.include_router(finance_routes.router, dependencies=protected)
 app.include_router(planning_routes.router, dependencies=protected)
 app.include_router(transfers_routes.router, dependencies=protected)
+app.include_router(pluggy_routes.router, dependencies=protected)
+app.include_router(pluggy_routes.webhook_router)
 app.include_router(profile_routes.router, dependencies=protected)
 app.include_router(projects_routes.router, dependencies=protected)
 app.include_router(github_routes.router, dependencies=protected)
