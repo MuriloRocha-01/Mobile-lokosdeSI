@@ -330,6 +330,23 @@ class FinanceAccount(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
+class BankConnection(Base):
+    """Um banco conectado pelo Open Finance (Pluggy). Guarda só o ID da conexão e o estado dela, nunca senha nem token."""
+
+    __tablename__ = "bank_connections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # ID da conexão (item) na Pluggy: único no mundo, então uma conexão nunca pertence a dois usuários.
+    item_id: Mapped[str] = mapped_column(String(64), unique=True)
+    connector_name: Mapped[str] = mapped_column(String(80), default="", server_default=text("''"))
+    connector_image: Mapped[str] = mapped_column(String(300), default="", server_default=text("''"))
+    # Estado informado pela Pluggy (UPDATED, UPDATING, LOGIN_ERROR, WAITING_USER_INPUT, OUTDATED...).
+    status: Mapped[str] = mapped_column(String(30), default="UPDATING", server_default=text("'UPDATING'"))
+    last_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
 class FinanceTransfer(Base):
     """Dinheiro que muda de uma conta sua para outra (um Pix entre contas). Não é receita nem despesa."""
 
