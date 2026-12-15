@@ -2,36 +2,36 @@ import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { maskDate, maskTime, parseDate, parseTime, weekdayOf } from '../utils/agendaForm'
+import { describeDate, describeRepeatKind, repeatOptions, repeatToApi, splitIso } from '../utils/agendaForm'
+import type { RepeatKind } from '../utils/agendaForm'
 import { createAgendaItem, errorMessage } from '../services/api'
-import { Chip } from '../components/Chip'
-import { addDays, todayIso } from '../utils/format'
+import { DateWheelDialog, TimeWheelDialog, WeekdaysDialog } from '../components/AgendaPickers'
+import { OptionDialog } from '../components/PickerDialog'
+import { todayIso } from '../utils/format'
 import { success, tap, warning } from '../utils/haptics'
 import { radius } from '../config/theme'
 import type { ThemeColors } from '../config/theme'
 import { useTheme } from '../hooks/useTheme'
-import type { Recurrence } from '../@types/api'
 
-const WEEKDAYS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom']
-const QUICK_TIMES = ['07:00', '08:00', '12:00', '18:00', '21:00']
+type AgendaType = 'tarefa' | 'evento' | 'compromisso'
+type Dialog = 'date' | 'time' | 'reminder' | 'repeat' | 'weekdays' | 'type' | null
 
-type Repeat = 'none' | 'daily' | 'workdays' | 'weekly' | 'monthly'
-const REPEATS: { id: Repeat; label: string }[] = [
-  { id: 'none', label: 'Não repete' },
-  { id: 'daily', label: 'Todo dia' },
-  { id: 'workdays', label: 'Dias úteis' },
-  { id: 'weekly', label: 'Toda semana' },
-  { id: 'monthly', label: 'Todo mês' },
+const TYPES: { id: AgendaType; label: string; icon: 'checkbox-marked-circle-outline' | 'calendar-clock' | 'party-popper' }[] = [
+  { id: 'tarefa', label: 'Tarefa', icon: 'checkbox-marked-circle-outline' },
+  { id: 'compromisso', label: 'Compromisso', icon: 'calendar-clock' },
+  { id: 'evento', label: 'Evento', icon: 'party-popper' },
 ]
 
-const REMINDERS: { minutes: number | null; label: string }[] = [
-  { minutes: null, label: 'Sem aviso' },
-  { minutes: 0, label: 'Na hora' },
-  { minutes: 10, label: '10 min antes' },
-  { minutes: 30, label: '30 min antes' },
-  { minutes: 60, label: '1 h antes' },
-  { minutes: 1440, label: '1 dia antes' },
+const REMINDERS: { id: number | null; label: string }[] = [
+  { id: null, label: 'Nenhum' },
+  { id: 0, label: 'Na hora' },
+  { id: 10, label: '10 minutos antes' },
+  { id: 30, label: '30 minutos antes' },
+  { id: 60, label: '1 hora antes' },
+  { id: 1440, label: '1 dia antes' },
 ]
+
+const reminderLabel = (minutes: number | null) => REMINDERS.find((option) => option.id === minutes)?.label ?? 'Nenhum'
 
 interface Props {
   onClose: () => void
@@ -39,62 +39,38 @@ interface Props {
 }
 
 /**
- * "Novo item" da agenda: título, dia, hora, repetição e aviso, tudo em toques (sem formulário longo).
- * Uma rotina ("todo dia às 7h: tomar vitamina") é um item com repetição e aviso.
+ * "Adicionar" na agenda: nome e uma lista de linhas (Data, Hora, Lembrete, Repetir, Tipo). Tocar numa linha abre uma
+ * caixa só para aquela escolha. Uma rotina ("todo dia às 7h: tomar vitamina") é um item com repetição e lembrete.
  */
 export function NewAgendaItemScreen({ onClose, onSaved }: Props) {
   const { colors } = useTheme()
   const styles = createStyles(colors)
   const insets = useSafeAreaInsets()
+  const today = todayIso()
   const [title, setTitle] = useState('')
-  const [day, setDay] = useState<'today' | 'tomorrow' | 'custom'>('today')
-  const [customDate, setCustomDate] = useState('')
+  const [date, setDate] = useState(today)
   const [time, setTime] = useState<string | null>(null) // "07:00"; null = o dia todo
-  const [customTime, setCustomTime] = useState('')
-  const [showCustomTime, setShowCustomTime] = useState(false)
-  const [repeat, setRepeat] = useState<Repeat>('none')
+  const [repeat, setRepeat] = useState<RepeatKind>('none')
   const [weekdays, setWeekdays] = useState<number[]>([])
   const [reminder, setReminder] = useState<number | null>(0)
+  const [pickedType, setPickedType] = useState<AgendaType | null>(null) // null = automático
+  const [dialog, setDialog] = useState<Dialog>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
-  const startIso = day === 'today' ? todayIso() : day === 'tomorrow' ? addDays(todayIso(), 1) : parseDate(customDate)
-
-  function pickTime(value: string | null) {
-    setTime(value)
-    setShowCustomTime(false)
-    setCustomTime('')
-  }
-
-  function onCustomTime(text: string) {
-    const masked = maskTime(text)
-    setCustomTime(masked)
-    setTime(parseTime(masked)) // só vale quando a hora está completa e certa
-  }
-
-  function toggleWeekday(index: number) {
-    setWeekdays((current) => (current.includes(index) ? current.filter((d) => d !== index) : [...current, index]))
-  }
+  // Sem escolha do usuário: rotina ou item sem hora é "tarefa"; um dia e hora marcados são "compromisso".
+  const type: AgendaType = pickedType ?? (repeat !== 'none' || !time ? 'tarefa' : 'compromisso')
+  const typeInfo = TYPES.find((option) => option.id === type) ?? TYPES[0]
+  const ready = title.trim().length > 0
 
   async function save() {
     if (saving) return
     setError('')
-    if (!title.trim()) return fail('Dê um nome ao item.')
-    if (!startIso) return fail('Digite o dia completo, como 25/12/2026.')
-    if (showCustomTime && customTime && !time) return fail('Digite a hora completa, como 07:30.')
+    if (!ready) return fail('Dê um nome ao item.')
     setSaving(true)
-    const recurrence: Recurrence = repeat === 'workdays' ? 'weekly' : repeat
-    const days = repeat === 'workdays' ? [0, 1, 2, 3, 4] : repeat === 'weekly' ? (weekdays.length > 0 ? weekdays : [weekdayOf(startIso)]) : []
+    const { recurrence, recurrence_days } = repeatToApi(repeat, weekdays, date)
     try {
-      await createAgendaItem({
-        title: title.trim(),
-        type: repeat !== 'none' || !time ? 'tarefa' : 'compromisso',
-        date: startIso,
-        time,
-        recurrence,
-        recurrence_days: days,
-        reminder_minutes: reminder,
-      })
+      await createAgendaItem({ title: title.trim(), type, date, time, recurrence, recurrence_days, reminder_minutes: reminder })
       success()
       onSaved(repeat !== 'none' ? `Rotina “${title.trim()}” criada` : `“${title.trim()}” adicionado à agenda`)
     } catch (err) {
@@ -108,102 +84,48 @@ export function NewAgendaItemScreen({ onClose, onSaved }: Props) {
     setError(message)
   }
 
+  function chooseRepeat(id: RepeatKind) {
+    setRepeat(id)
+    setDialog(null)
+  }
+
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 12 }]}>
       <View style={styles.topBar}>
         <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Fechar" hitSlop={12} style={styles.close}>
           <MaterialCommunityIcons name="close" size={26} color={colors.text} />
         </Pressable>
-        <Text style={styles.heading}>Novo na agenda</Text>
-        <View style={styles.close} />
+        <Text style={styles.heading} accessibilityRole="header">Adicionar</Text>
       </View>
 
       <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+        <View style={styles.avatar} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <MaterialCommunityIcons name={typeInfo.icon} size={46} color={colors.primary} />
+        </View>
+
         <TextInput
           value={title}
           onChangeText={setTitle}
-          placeholder="O que você precisa lembrar?"
+          placeholder="Nome"
           placeholderTextColor={colors.faint}
           maxLength={200}
           autoFocus
           returnKeyType="done"
+          accessibilityLabel="Nome"
           style={styles.title}
         />
 
-        <Text style={styles.label}>Quando</Text>
-        <View style={styles.chips}>
-          <Chip label="Hoje" selected={day === 'today'} onPress={() => setDay('today')} />
-          <Chip label="Amanhã" selected={day === 'tomorrow'} onPress={() => setDay('tomorrow')} />
-          <Chip label="Outro dia" selected={day === 'custom'} onPress={() => setDay('custom')} />
+        <View style={styles.group}>
+          <Row label="Data" value={describeDate(date, today)} onPress={() => setDialog('date')} styles={styles} colors={colors} />
+          <Row label="Hora" value={time ?? 'Dia todo'} onPress={() => setDialog('time')} styles={styles} colors={colors} />
+          <Row label="Lembrete" value={reminderLabel(reminder)} onPress={() => setDialog('reminder')} onClear={reminder === null ? undefined : () => setReminder(null)} clearLabel="Remover lembrete" styles={styles} colors={colors} />
+          <Row label="Repetir" value={describeRepeatKind(repeat, weekdays)} onPress={() => setDialog('repeat')} last styles={styles} colors={colors} />
         </View>
-        {day === 'custom' && (
-          <TextInput
-            value={customDate}
-            onChangeText={(text) => setCustomDate(maskDate(text))}
-            placeholder="DD/MM/AAAA"
-            placeholderTextColor={colors.faint}
-            keyboardType="number-pad"
-            maxLength={10}
-            autoFocus
-            style={styles.input}
-          />
-        )}
 
-        <Text style={styles.label}>Que horas</Text>
-        <View style={styles.chips}>
-          <Chip label="Dia todo" selected={time === null && !showCustomTime} onPress={() => pickTime(null)} />
-          {QUICK_TIMES.map((value) => (
-            <Chip key={value} label={value} selected={time === value && !showCustomTime} onPress={() => pickTime(value)} />
-          ))}
-          <Chip label="Outra hora" selected={showCustomTime} onPress={() => setShowCustomTime(true)} />
+        <View style={styles.group}>
+          <Row label="Tipo" value={typeInfo.label} onPress={() => setDialog('type')} last styles={styles} colors={colors} />
         </View>
-        {showCustomTime && (
-          <TextInput value={customTime} onChangeText={onCustomTime} placeholder="HH:MM (ex.: 07:30)" placeholderTextColor={colors.faint} keyboardType="number-pad" maxLength={5} autoFocus style={styles.input} />
-        )}
 
-        <Text style={styles.label}>Repetir</Text>
-        <View style={styles.chips}>
-          {REPEATS.map((option) => (
-            <Chip
-              key={option.id}
-              label={option.label}
-              selected={repeat === option.id}
-              onPress={() => {
-                setRepeat(option.id)
-                // Toda semana: já começa com o dia da semana do início marcado (dá para juntar outros).
-                if (option.id === 'weekly') setWeekdays((current) => (current.length > 0 ? current : [weekdayOf(startIso ?? todayIso())]))
-              }}
-            />
-          ))}
-        </View>
-        {repeat === 'weekly' && (
-          <View style={styles.weekdays}>
-            {WEEKDAYS.map((label, index) => {
-              const on = weekdays.includes(index)
-              return (
-                <Pressable
-                  key={label}
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: on }}
-                  onPress={() => {
-                    tap()
-                    toggleWeekday(index)
-                  }}
-                  style={[styles.weekday, on && styles.weekdayOn]}
-                >
-                  <Text style={[styles.weekdayText, on && styles.weekdayTextOn]}>{label}</Text>
-                </Pressable>
-              )
-            })}
-          </View>
-        )}
-
-        <Text style={styles.label}>Avisar no celular</Text>
-        <View style={styles.chips}>
-          {REMINDERS.map((option) => (
-            <Chip key={option.label} label={option.label} selected={reminder === option.minutes} onPress={() => setReminder(option.minutes)} />
-          ))}
-        </View>
         {reminder !== null && time === null && <Text style={styles.hint}>Sem hora definida, o aviso chega às 8h {reminder >= 1440 ? 'do dia anterior' : 'do dia'}.</Text>}
       </ScrollView>
 
@@ -212,30 +134,87 @@ export function NewAgendaItemScreen({ onClose, onSaved }: Props) {
           {error}
         </Text>
       ) : null}
-      <Pressable onPress={() => void save()} disabled={saving} accessibilityRole="button" style={({ pressed }) => [styles.save, (saving || pressed) && { opacity: 0.8 }]}>
+      <Pressable
+        onPress={() => void save()}
+        disabled={saving}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: !ready }}
+        style={({ pressed }) => [styles.save, (!ready || saving || pressed) && { opacity: ready ? 0.8 : 0.45 }]}
+      >
         {saving ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.saveText}>{repeat !== 'none' ? 'Criar rotina' : 'Salvar'}</Text>}
       </Pressable>
+
+      <DateWheelDialog visible={dialog === 'date'} value={date} todayYear={splitIso(today).year} onClose={() => setDialog(null)} onPick={setDate} />
+      <TimeWheelDialog visible={dialog === 'time'} value={time} onClose={() => setDialog(null)} onPick={setTime} onClear={() => setTime(null)} />
+      <OptionDialog<number | null> visible={dialog === 'reminder'} title="Lembrete" options={REMINDERS} value={reminder} onClose={() => setDialog(null)} onSelect={(id) => { setReminder(id); setDialog(null) }} />
+      <OptionDialog<RepeatKind>
+        visible={dialog === 'repeat'}
+        title="Repetir"
+        options={[...repeatOptions(date), { id: 'custom', label: 'Personalizado', separated: true, opens: true }]}
+        value={repeat}
+        onClose={() => setDialog(null)}
+        onSelect={(id) => (id === 'custom' ? setDialog('weekdays') : chooseRepeat(id))}
+      />
+      <WeekdaysDialog visible={dialog === 'weekdays'} value={weekdays} onClose={() => setDialog(null)} onPick={(days) => { setWeekdays(days); setRepeat('custom') }} />
+      <OptionDialog<AgendaType> visible={dialog === 'type'} title="Tipo" options={TYPES} value={type} onClose={() => setDialog(null)} onSelect={(id) => { setPickedType(id); setDialog(null) }} />
+    </View>
+  )
+}
+
+interface RowProps {
+  label: string
+  value: string
+  onPress: () => void
+  last?: boolean
+  onClear?: () => void
+  clearLabel?: string
+  styles: ReturnType<typeof createStyles>
+  colors: ThemeColors
+}
+
+/** Uma linha da lista: nome à esquerda, valor e seta (ou "x" para limpar) à direita. */
+function Row({ label, value, onPress, last, onClear, clearLabel, styles, colors }: RowProps) {
+  return (
+    <View style={[styles.row, !last && styles.rowDivider]}>
+      <Pressable
+        onPress={() => {
+          tap()
+          onPress()
+        }}
+        accessibilityRole="button"
+        accessibilityLabel={`${label}: ${value}`}
+        style={({ pressed }) => [styles.rowMain, pressed && { opacity: 0.6 }]}
+      >
+        <Text style={styles.rowLabel}>{label}</Text>
+        <Text style={styles.rowValue} numberOfLines={1}>{value}</Text>
+        {!onClear && <MaterialCommunityIcons name="chevron-right" size={24} color={colors.faint} />}
+      </Pressable>
+      {onClear && (
+        <Pressable onPress={onClear} accessibilityRole="button" accessibilityLabel={clearLabel} hitSlop={8} style={styles.rowClear}>
+          <MaterialCommunityIcons name="close" size={22} color={colors.muted} />
+        </Pressable>
+      )}
     </View>
   )
 }
 
 const createStyles = (colors: ThemeColors) => StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg, paddingHorizontal: 20, gap: 12 },
-  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  close: { backgroundColor: colors.card, borderRadius: 22, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  heading: { color: colors.text, fontSize: 18, fontWeight: '600' },
-  form: { gap: 10, paddingBottom: 16 },
-  title: { height: 60, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, color: colors.text, fontSize: 20, fontWeight: '600', paddingHorizontal: 16 },
-  label: { color: colors.muted, fontSize: 13, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 10 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  input: { height: 50, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, color: colors.text, fontSize: 18, paddingHorizontal: 14, fontVariant: ['tabular-nums'] },
-  weekdays: { flexDirection: 'row', gap: 6, justifyContent: 'space-between' },
-  weekday: { flex: 1, height: 46, borderRadius: 23, borderWidth: 1.5, borderColor: colors.border, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' },
-  weekdayOn: { backgroundColor: colors.primarySoft, borderColor: colors.primary },
-  weekdayText: { color: colors.muted, fontSize: 13, fontWeight: '700' },
-  weekdayTextOn: { color: colors.text },
-  hint: { color: colors.faint, fontSize: 13, lineHeight: 19 },
+  topBar: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  heading: { color: colors.text, fontSize: 20, fontWeight: '700' },
+  form: { gap: 14, paddingBottom: 16 },
+  avatar: { alignSelf: 'center', width: 120, height: 120, borderRadius: 60, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
+  title: { height: 64, borderRadius: radius.lg, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, color: colors.text, fontSize: 22, fontWeight: '600', paddingHorizontal: 20 },
+  group: { backgroundColor: colors.card, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 16 },
+  row: { minHeight: 64, flexDirection: 'row', alignItems: 'center' },
+  rowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  rowMain: { flex: 1, minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  rowLabel: { color: colors.text, fontSize: 17, fontWeight: '600' },
+  rowValue: { flex: 1, color: colors.muted, fontSize: 16, textAlign: 'right' },
+  rowClear: { width: 36, height: 44, alignItems: 'center', justifyContent: 'center' },
+  hint: { color: colors.faint, fontSize: 13, lineHeight: 19, paddingHorizontal: 4 },
   error: { color: colors.expense, fontSize: 14, textAlign: 'center' },
-  save: { height: 60, borderRadius: radius.lg, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  save: { height: 60, borderRadius: 30, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   saveText: { color: colors.onPrimary, fontSize: 18, fontWeight: '700' },
 })
