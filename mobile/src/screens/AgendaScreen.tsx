@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { errorMessage, listAgenda, setAgendaStatus, setOccurrenceDone } from '../services/api'
+import { readCache, writeCache } from '../services/cache'
 import { addDays, dayHeading, todayIso } from '../utils/format'
 import { success, tap } from '../utils/haptics'
 import { EmptyState } from '../components/EmptyState'
@@ -51,9 +52,22 @@ export function AgendaScreen({ refreshKey, notice, onNew, onChanged }: Props) {
     setError('')
     try {
       const today = todayIso()
-      setItems(await listAgenda(today, addDays(today, DAYS_SHOWN - 1)))
+      const next = await listAgenda(today, addDays(today, DAYS_SHOWN - 1))
+      setItems(next)
+      writeCache('agenda', next)
     } catch (err) {
       setError(errorMessage(err))
+    }
+  }, [])
+
+  // Abre com a última agenda guardada (dias que já passaram saem) enquanto a nova chega do servidor.
+  useEffect(() => {
+    let alive = true
+    void readCache<AgendaItem[]>('agenda').then((saved) => {
+      if (alive && saved) setItems((current) => current ?? saved.filter((item) => item.date >= todayIso()))
+    })
+    return () => {
+      alive = false
     }
   }, [])
 
@@ -105,8 +119,9 @@ export function AgendaScreen({ refreshKey, notice, onNew, onChanged }: Props) {
             <Text style={styles.errorText}>{error}</Text>
             <Text style={styles.errorAction}>Tocar para tentar de novo</Text>
           </Pressable>
-        ) : items === null ? (
-          <ActivityIndicator color={colors.muted} style={styles.center} />
+        ) : null}
+        {items === null ? (
+          error ? null : <ActivityIndicator color={colors.muted} style={styles.center} />
         ) : groups.length === 0 ? (
           <EmptyState icon="calendar-heart" title="Espaço para os seus planos" description="Adicione um compromisso ou uma rotina. Os próximos dias aparecem aqui." action="Adicionar à agenda" onAction={onNew} />
         ) : (

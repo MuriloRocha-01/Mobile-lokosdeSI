@@ -5,6 +5,7 @@ import { SERVER_URL, canRestoreSession } from '../config/server'
 import { clearReminders } from '../services/reminders'
 import { clearWidgets } from '../services/widgets'
 import * as storage from '../services/storage'
+import { setCacheOwner } from '../services/cache'
 import type { AuthUser } from '../@types/api'
 
 type Status = 'loading' | 'anonymous' | 'authenticated'
@@ -42,6 +43,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const clear = useCallback(async () => {
     generation.current++
+    setCacheOwner(null)
     setUser(null)
     setStatus('anonymous')
     api.configureApi({ token: null, refreshToken: null })
@@ -55,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Ao abrir o app: se já havia login, entra direto (sem esperar a rede) e confere o token em segundo plano.
   useEffect(() => {
     api.configureApi({ baseUrl: SERVER_URL, onRenewed: async (result) => { await persist(() => storage.setItem(KEY_TOKEN, result.access_token)) }, onUnauthorized: () => { setSessionMessage('Sua sessão expirou. Entre novamente para continuar.'); void clear() } })
+    api.warmUp() // o servidor gratuito dorme: já começa a acordá-lo enquanto o app abre
     let alive = true
     void (async () => {
       const [savedServer, savedToken, savedUser, savedRefresh] = await Promise.all([storage.getItem(KEY_SERVER), storage.getItem(KEY_TOKEN), storage.getItem(KEY_USER), storage.getItem(KEY_REFRESH)])
@@ -67,6 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const cached = savedUser ? JSON.parse(savedUser) as AuthUser : null
         if (!cached?.id) { void clear(); return }
+        setCacheOwner(cached.id)
         setUser(cached)
       } catch { void clear(); return }
       setStatus('authenticated')
@@ -97,6 +101,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     api.configureApi({ token: result.access_token, refreshToken: result.refresh_token ?? null })
     await persist(() => Promise.all([storage.setItem(KEY_SERVER, url), storage.setItem(KEY_TOKEN, result.access_token), storage.setItem(KEY_USER, JSON.stringify(result.user)), result.refresh_token ? storage.setItem(KEY_REFRESH, result.refresh_token) : storage.removeItem(KEY_REFRESH)]))
     setSessionMessage('')
+    setCacheOwner(result.user.id)
     setUser(result.user)
     setStatus('authenticated')
   }, [])

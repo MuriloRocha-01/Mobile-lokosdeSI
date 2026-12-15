@@ -8,6 +8,7 @@ import { ActivityIndicator, Image, SectionList, Pressable, RefreshControl, Scrol
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { ExtratoType } from '../utils/calendarUtils'
 import { errorMessage, getFinanceOverview, getCards, getCycleSummary, listTransactions } from '../services/api'
+import { readCache, writeCache } from '../services/cache'
 import { Chip } from '../components/Chip'
 import { useProfile } from '../hooks/profile'
 import { cardLabel } from '../utils/payment'
@@ -62,18 +63,31 @@ export function FinanceScreen({ refreshKey, notice, onNew, onOpenPlanning, onOpe
   const [error, setError] = useState('')
 
   const request = useRef(0)
+  // De qual cartão é o que está na tela: trocar de cartão limpa a tela; recarregar o mesmo mantém (sem piscar o "carregando").
+  const shown = useRef<string | null>(null)
   const load = useCallback(async () => {
     const current = ++request.current
-    setSummary(null); setItems(null)
+    const key = `finance:${cardId ?? 'all'}`
+    if (shown.current !== key) { setSummary(null); setItems(null) }
     setError('')
+    let arrived = false
+    // Abre com a última resposta guardada enquanto a nova vem do servidor.
+    void readCache<{ overview: FinanceOverview; cards: FinanceCard[]; summary: FinanceSummary; items: Transaction[] }>(key).then(saved => {
+      if (!saved || arrived || current !== request.current) return
+      shown.current = key
+      setOverview(saved.overview); setCards(saved.cards); setSummary(saved.summary); setItems(saved.items)
+    })
     try {
       const [nextSummary, page, nextCards, nextOverview] = await Promise.all([getCycleSummary(todayIso(), cardId), listTransactions({ limit: 15, card_id: cardId }), getCards(todayIso()), getFinanceOverview(todayIso())])
+      arrived = true
       if (current !== request.current) return
+      shown.current = key
       setOverview(nextOverview)
       setCards(nextCards)
       setSummary(nextSummary)
       setItems(page.items)
       setChartRevision(value => value + 1)
+      writeCache(key, { overview: nextOverview, cards: nextCards, summary: nextSummary, items: page.items })
     } catch (err) {
       if (current === request.current) setError(errorMessage(err))
     }

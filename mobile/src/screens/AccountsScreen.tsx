@@ -7,6 +7,7 @@ import { EmptyState } from '../components/EmptyState'
 import { NetWorthCard } from '../components/NetWorthCard'
 import { TransferFormModal } from '../components/TransferFormModal'
 import { deleteTransfer, errorMessage, getAccounts, getNetWorth, getTransfers } from '../services/api'
+import { readCache, writeCache } from '../services/cache'
 import { dateBr } from '../utils/calendarUtils'
 import { confirmDestructive } from '../utils/confirm'
 import { accountKind } from '../utils/accounts'
@@ -33,10 +34,19 @@ export function AccountsScreen({ onClose, onChanged }: { onClose: () => void; on
 
   const load = useCallback(async () => {
     setError('')
-    void getNetWorth().then(setWorth).catch(() => setWorth(null)) // extra: se falhar, o resto da tela continua
+    let arrived = false
+    // Abre com as últimas contas guardadas enquanto as novas vêm do servidor.
+    void readCache<{ accounts: FinanceAccount[]; transfers: FinanceTransfer[]; worth: NetWorth | null }>('accounts').then(saved => {
+      if (!saved || arrived) return
+      setAccounts(current => current ?? saved.accounts); setTransfers(current => (current.length ? current : saved.transfers)); setWorth(current => current ?? saved.worth)
+    })
+    const worthRequest = getNetWorth().catch(() => null) // extra: se falhar, o resto da tela continua
+    void worthRequest.then(setWorth)
     try {
       const [list, recent] = await Promise.all([getAccounts(true), getTransfers(20)])
+      arrived = true
       setAccounts(list); setTransfers(recent)
+      void worthRequest.then(next => writeCache('accounts', { accounts: list, transfers: recent, worth: next }))
     } catch (err) { setError(errorMessage(err)) }
   }, [])
   useEffect(() => { void load() }, [load])

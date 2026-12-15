@@ -46,13 +46,23 @@ export function normalizeServerUrl(input: string): string {
   return `${url.protocol}//${url.host}`
 }
 
-const TIMEOUT_MS = 15_000
+// Leituras esperam mais: o servidor gratuito dorme e leva até ~40 s para acordar na primeira chamada do dia.
+const READ_TIMEOUT_MS = 45_000
+const WRITE_TIMEOUT_MS = 30_000
+
+/** Começa a acordar o servidor sem esperar resposta (chamado ao abrir o app). */
+export function warmUp(): void {
+  if (!baseUrl) return
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 60_000)
+  fetch(baseUrl + '/health', { signal: controller.signal }).catch(() => {}).finally(() => clearTimeout(timer))
+}
 
 async function request<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
   const usedToken = token
   const version = sessionVersion
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(), init.method && !['GET', 'HEAD'].includes(init.method) ? WRITE_TIMEOUT_MS : READ_TIMEOUT_MS)
   const headers: Record<string, string> = { Accept: 'application/json', ...((init.headers as Record<string, string>) ?? {}) }
   if (init.body) headers['Content-Type'] = 'application/json'
   if (token) headers.Authorization = `Bearer ${token}`
