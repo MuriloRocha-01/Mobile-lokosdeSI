@@ -205,3 +205,8 @@ export interface FinanceOverview {
   monthly: number; annual: number
   subscriptions: { id: number; name: string; amount: number; recurrence: 'monthly' | 'yearly'; monthly: number; annual: number; starts: string; until: string | null }[]
 }
+
+/** Uma conta de um banco conectado (Open Finance). O saldo é o que o banco informou. */
+export interface BankAccount { id: string; type: string; subtype: string; name: string; balance: number | null; currency: string }
+/** Um banco conectado. `status` vem da Pluggy: UPDATED, UPDATING, WAITING_USER_INPUT, LOGIN_ERROR, OUTDATED... */
+export interface BankConnection { id: number; item_id: string; connector_name: string; connector_image: string; status: string; last_updated_at: string | null; accounts: BankAccount[] }

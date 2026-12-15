@@ -18,7 +18,7 @@ import type { ThemeColors } from '../config/theme'
 import { useTheme } from '../hooks/useTheme'
 
 /** Aba "Conta": com quem e onde está conectado, os lembretes deste celular e sair. */
-export function AccountScreen({ onRemindersChanged, onImport, onBankAutomation, onAccounts }: { onRemindersChanged?: () => void; onImport: () => void; onBankAutomation: () => void; onAccounts: () => void }) {
+export function AccountScreen({ onRemindersChanged, onImport, onBankAutomation, onAccounts, onBanks }: { onRemindersChanged?: () => void; onImport: () => void; onBankAutomation: () => void; onAccounts: () => void; onBanks: () => void }) {
   const { colors, mode, setMode } = useTheme()
   const styles = createStyles(colors)
   const { user, server, signOut } = useAuth()
@@ -81,6 +81,7 @@ export function AccountScreen({ onRemindersChanged, onImport, onBankAutomation, 
       <View style={[styles.card, styles.column]}>
         <Text style={styles.name}>Seus bancos</Text>
         <Pressable onPress={onAccounts} accessibilityRole="button" style={styles.action}><MaterialCommunityIcons name="bank-outline" size={22} color={colors.primary} /><Text style={styles.actionText}>Minhas contas e saldos</Text></Pressable>
+        <Pressable onPress={onBanks} accessibilityRole="button" style={styles.action}><MaterialCommunityIcons name="bank-transfer" size={22} color={colors.primary} /><Text style={styles.actionText}>Bancos conectados</Text></Pressable>
         <Text style={styles.note}>CAIXA e Nubank: importe extratos ou configure avisos de compras e Pix.</Text>
         <Pressable onPress={onImport} accessibilityRole="button" style={styles.action}><MaterialCommunityIcons name="file-upload-outline" size={22} color={colors.primary} /><Text style={styles.actionText}>Importar extrato OFX/CSV</Text></Pressable>
         <Pressable onPress={onBankAutomation} accessibilityRole="button" style={styles.action}><MaterialCommunityIcons name="bank-outline" size={22} color={colors.primary} /><Text style={styles.actionText}>Notificações bancárias / Tasker</Text></Pressable>

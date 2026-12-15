@@ -1,4 +1,4 @@
-import type { AccountInput, FinanceAccount, FinanceTransfer, InvoicePaid, NetWorth, TransferInput, FinancialProfile, ProfileInput, FinanceCard, PaymentMethod, AgendaItem, AuthResult, AuthUser, Cashflow, FinanceSummary, Recurrence, Transaction, TransactionCategory, TransactionPage, TransactionRecurrence, TransactionType } from '../@types/api'
+import type { AccountInput, BankConnection, FinanceAccount, FinanceTransfer, InvoicePaid, NetWorth, TransferInput, FinancialProfile, ProfileInput, FinanceCard, PaymentMethod, AgendaItem, AuthResult, AuthUser, Cashflow, FinanceSummary, Recurrence, Transaction, TransactionCategory, TransactionPage, TransactionRecurrence, TransactionType } from '../@types/api'
 
 /** Erro com uma mensagem pronta para mostrar (em português). */
 export class ApiError extends Error {
@@ -144,6 +144,10 @@ export const getAccounts = (includeArchived = false): Promise<FinanceAccount[]> 
 export const createAccount = (input: AccountInput): Promise<FinanceAccount> => request('/finance/accounts', post(input))
 export const updateAccount = (id: number, changes: Partial<AccountInput> & { is_default?: boolean; archived?: boolean }): Promise<FinanceAccount> => request('/finance/accounts/' + id, { method: 'PUT', body: JSON.stringify(changes) })
 export const deleteAccount = (id: number): Promise<void> => request('/finance/accounts/' + id, { method: 'DELETE' })
+export const createPluggyConnectToken = (itemId?: string): Promise<{ access_token: string }> => request('/pluggy/connect-token', post(itemId ? { item_id: itemId } : {}))
+export const registerBankConnection = (itemId: string): Promise<BankConnection> => request('/pluggy/connections', post({ item_id: itemId }))
+export const getBankConnections = (): Promise<BankConnection[]> => request('/pluggy/connections')
+export const deleteBankConnection = (id: number): Promise<void> => request('/pluggy/connections/' + id, { method: 'DELETE' })
 export const getNetWorth = (): Promise<NetWorth> => request('/finance/net-worth')
 export const setCardAccount = (cardId: number, accountId: number | null): Promise<FinanceCard> => request('/finance/cards/' + cardId, { method: 'PUT', body: JSON.stringify({ account_id: accountId }) })
 export const payInvoice = (cardId: number, input: { month: string; account_id?: number; date?: string }): Promise<InvoicePaid> => request('/finance/planning/cards/' + cardId + '/pay-invoice', post(input))

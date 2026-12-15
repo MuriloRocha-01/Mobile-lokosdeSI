@@ -15,6 +15,7 @@ import { refreshWidgets } from '../services/widgets'
 import { parseWidgetLink } from '../services/widgets/model'
 import { AccountScreen } from '../screens/AccountScreen'
 import { AccountsScreen } from '../screens/AccountsScreen'
+import { BankConnectionsScreen } from '../screens/BankConnectionsScreen'
 import { AgendaScreen } from '../screens/AgendaScreen'
 import { BalanceDetailsScreen } from '../screens/BalanceDetailsScreen'
 import { ExtratoScreen } from '../screens/ExtratoScreen'
@@ -58,6 +59,7 @@ function Main() {
   const [balanceOpen, setBalanceOpen] = useState(false)
   const [planningOpen, setPlanningOpen] = useState(false)
   const [accountsOpen, setAccountsOpen] = useState(false)
+  const [banksOpen, setBanksOpen] = useState(false)
   const [integration, setIntegration] = useState<'import' | 'automation' | null>(null)
   const [financeKey, setFinanceKey] = useState(0)
   const [agendaKey, setAgendaKey] = useState(0)
@@ -131,7 +133,7 @@ function Main() {
 
   // O botão "voltar" do Android fecha a tela de "novo"/edição/detalhes em vez de sair do app.
   useEffect(() => {
-    if (!creating && !editingTransaction && !balanceOpen && !planningOpen && !integration && !accountsOpen) return
+    if (!creating && !editingTransaction && !balanceOpen && !planningOpen && !integration && !accountsOpen && !banksOpen) return
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (editMode) { setEditMode(false); return true }
       setCreating(null)
@@ -139,11 +141,12 @@ function Main() {
       setBalanceOpen(false)
       setPlanningOpen(false)
       setAccountsOpen(false)
+      setBanksOpen(false)
       setIntegration(null)
       return true
     })
     return () => subscription.remove()
-  }, [creating, editingTransaction, balanceOpen, editMode, planningOpen, integration, accountsOpen])
+  }, [creating, editingTransaction, balanceOpen, editMode, planningOpen, integration, accountsOpen, banksOpen])
 
   useEffect(() => {
     if (!notice) return
@@ -166,6 +169,7 @@ function Main() {
     setTab('extrato')
   }, [])
 
+  if (banksOpen) return <ScreenTransition><BankConnectionsScreen onClose={() => { setBanksOpen(false); setFinanceKey(key => key + 1) }} /></ScreenTransition>
   if (accountsOpen) return <ScreenTransition><AccountsScreen onClose={() => setAccountsOpen(false)} onChanged={() => setFinanceKey(key => key + 1)} /></ScreenTransition>
   if (planningOpen) return <ScreenTransition><PlanningScreen onClose={() => setPlanningOpen(false)} onChanged={() => setFinanceKey(key => key + 1)} onOpen={item => { setPlanningOpen(false); setEditingTransaction(item) }} onNew={() => { setPlanningOpen(false); setInitialType('expense'); setInitialRecurrence('monthly'); setCreating('transacao') }} /></ScreenTransition>
   if (balanceOpen) return <ScreenTransition><BalanceDetailsScreen cardId={balanceCardId} onOpenCard={(cardId, from, to) => { setBalanceOpen(false); openExtrato('expense', cardId, from, to) }} onClose={() => setBalanceOpen(false)} onOpenCategory={(categoryId, month, from, to) => {
@@ -217,7 +221,7 @@ function Main() {
         ) : tab === 'agenda' ? (
           <AgendaScreen refreshKey={agendaKey} notice={notice} onNew={() => setCreating('agenda')} onChanged={agendaChanged} />
         ) : (
-          <AccountScreen onRemindersChanged={agendaChanged} onImport={() => setIntegration('import')} onBankAutomation={() => setIntegration('automation')} onAccounts={() => setAccountsOpen(true)} />
+          <AccountScreen onRemindersChanged={agendaChanged} onImport={() => setIntegration('import')} onBankAutomation={() => setIntegration('automation')} onAccounts={() => setAccountsOpen(true)} onBanks={() => setBanksOpen(true)} />
         )}
         </ScreenTransition>
       </View>
