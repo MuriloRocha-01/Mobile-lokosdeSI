@@ -50,6 +50,7 @@ function Main() {
   const [initialType, setInitialType] = useState<TransactionType>('expense')
   const [tab, setTab] = useState<Tab>('financas')
   const [creating, setCreating] = useState<Creating>(null)
+  const [agendaDay, setAgendaDay] = useState<string | undefined>(undefined)
   /** Transação tocada na lista, para ver/editar (valor, descrição, repetição...); null = nenhuma aberta. */
   const [editMode, setEditMode] = useState(false)
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null)
@@ -198,7 +199,7 @@ function Main() {
         }}
       /></ScreenTransition>
     )
-  if (creating === 'agenda') return <ScreenTransition><NewAgendaItemScreen onClose={() => setCreating(null)} onSaved={(message) => onSaved('agenda', message)} /></ScreenTransition>
+  if (creating === 'agenda') return <ScreenTransition><NewAgendaItemScreen initialDate={agendaDay} onClose={() => setCreating(null)} onSaved={(message) => onSaved('agenda', message)} /></ScreenTransition>
 
   return (
     <View style={styles.root}>
@@ -219,7 +220,7 @@ function Main() {
         ) : tab === 'extrato' ? (
           <ExtratoScreen filter={extrato} onFilterChange={setExtrato} refreshKey={financeKey} notice={notice} onEdit={setEditingTransaction} onTransfersChanged={() => setFinanceKey(key => key + 1)} />
         ) : tab === 'agenda' ? (
-          <AgendaScreen refreshKey={agendaKey} notice={notice} onNew={() => setCreating('agenda')} onChanged={agendaChanged} />
+          <AgendaScreen refreshKey={agendaKey} notice={notice} onNew={(day) => { setAgendaDay(day); setCreating('agenda') }} onChanged={agendaChanged} />
         ) : (
           <AccountScreen onRemindersChanged={agendaChanged} onImport={() => setIntegration('import')} onBankAutomation={() => setIntegration('automation')} onAccounts={() => setAccountsOpen(true)} onBanks={() => setBanksOpen(true)} />
         )}

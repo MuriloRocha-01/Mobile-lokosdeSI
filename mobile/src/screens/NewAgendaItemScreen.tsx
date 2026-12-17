@@ -36,19 +36,21 @@ const reminderLabel = (minutes: number | null) => REMINDERS.find((option) => opt
 interface Props {
   onClose: () => void
   onSaved: (message: string) => void
+  /** Dia já escolhido (ao tocar num dia do calendário); sem ele, hoje. */
+  initialDate?: string
 }
 
 /**
  * "Adicionar" na agenda: nome e uma lista de linhas (Data, Hora, Lembrete, Repetir, Tipo). Tocar numa linha abre uma
  * caixa só para aquela escolha. Uma rotina ("todo dia às 7h: tomar vitamina") é um item com repetição e lembrete.
  */
-export function NewAgendaItemScreen({ onClose, onSaved }: Props) {
+export function NewAgendaItemScreen({ onClose, onSaved, initialDate }: Props) {
   const { colors } = useTheme()
   const styles = createStyles(colors)
   const insets = useSafeAreaInsets()
   const today = todayIso()
   const [title, setTitle] = useState('')
-  const [date, setDate] = useState(today)
+  const [date, setDate] = useState(initialDate ?? today)
   const [time, setTime] = useState<string | null>(null) // "07:00"; null = o dia todo
   const [repeat, setRepeat] = useState<RepeatKind>('none')
   const [weekdays, setWeekdays] = useState<number[]>([])

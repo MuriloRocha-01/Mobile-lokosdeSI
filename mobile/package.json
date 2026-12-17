@@ -45,7 +45,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "check:import": "node scripts/check-import.cjs",
-    "test": "node tests/confirmation.cjs && node tests/finance.cjs && node tests/planning.cjs && node tests/session.cjs && node tests/widgets.cjs && node tests/quickEntry.cjs && node tests/search.cjs && node tests/whatif.cjs && node tests/bills.cjs && node tests/statementTransfers.cjs && node tests/agendaForm.cjs && node tests/bankConnections.cjs && jest",
+    "test": "node tests/confirmation.cjs && node tests/finance.cjs && node tests/planning.cjs && node tests/session.cjs && node tests/widgets.cjs && node tests/quickEntry.cjs && node tests/search.cjs && node tests/whatif.cjs && node tests/bills.cjs && node tests/statementTransfers.cjs && node tests/agendaForm.cjs && node tests/agendaCalendar.cjs && node tests/holidays.cjs && node tests/bankConnections.cjs && jest",
     "test:screens": "jest"
   },
   "private": true,
