@@ -25,15 +25,22 @@ Aplicativo Android de finanças e agenda pessoais. Ele usa a mesma conta e o mes
 ## ✨ Funcionalidades
 
 - Lançamentos financeiros e agenda no celular, sincronizados com o desktop.
+- Lançamento rápido: teclado numérico próprio, motivos recentes e texto livre ("almoço 32 pix ontem").
+- Várias contas, transferências entre elas, fatura do cartão e patrimônio líquido.
+- Busca por texto no extrato e deslizar a linha para pagar ou apagar.
+- Planejamento: previsão de seis meses, limites, assinaturas, metas e simulação "e se eu gastasse diferente?".
+- Agenda em calendário do mês, com feriados do Brasil, rotinas e lembretes no celular.
+- Avisos de vencimento de contas e faturas (véspera e dia) e widgets Android com o saldo, as despesas e as próximas contas.
+- Bancos conectados por Open Finance (Pluggy), sem a senha do banco passar pelo app.
 - Importação de extratos OFX e CSV, com prévia e aviso de possíveis duplicados.
-- Widgets de saldo e despesas na tela inicial do Android.
 - Gastos fixos gerados automaticamente pelo servidor.
-- Tema claro e escuro.
+- Animações (login, números, Lottie) que respeitam "reduzir movimento", e tema claro e escuro.
 
 ## 🎯 Dores que resolve
 
 - Controlar gastos e compromissos em lugares separados.
 - Digitar à mão cada lançamento do extrato do banco.
+- Esquecer o vencimento de uma conta ou fatura.
 - Ter de entrar de novo toda vez que o app fecha.
 
 ## 💼 Tecnologias
@@ -44,6 +51,8 @@ Aplicativo Android de finanças e agenda pessoais. Ele usa a mesma conta e o mes
 <img src="https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" />
 <img src="https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python" />
 <img src="https://img.shields.io/badge/SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white" alt="SQLite" />
+<img src="https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL" />
+<img src="https://img.shields.io/badge/Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white" alt="Supabase" />
 
 | Tecnologia | Para que usei |
 | --- | --- |
@@ -53,8 +62,11 @@ Aplicativo Android de finanças e agenda pessoais. Ele usa a mesma conta e o mes
 | **FastAPI (Python)** | API que atende o celular e o desktop. |
 | **SQLite e PostgreSQL** | Banco de dados da API. |
 | **JWT** | Login com sessão renovável. |
+| **Lottie e react-native-svg** | Animações gratuitas e o fundo animado do login. |
+| **Pluggy (Open Finance)** | Conexão com bancos; as credenciais ficam só no servidor. |
+| **Render + Supabase** | Hospedagem gratuita da API, do Postgres e do armazenamento das atualizações. |
 
-<sub>O banco de dados é SQLite por padrão e PostgreSQL (Supabase) quando a variável `DATABASE_URL` está definida.</sub>
+<sub>O banco de dados é SQLite no desenvolvimento e PostgreSQL (Supabase) quando a variável `DATABASE_URL` está definida, como em produção.</sub>
 
 ## 🚀 Como rodar
 
@@ -76,6 +88,8 @@ pip install -r requirements.txt
 python run.py                 # http://127.0.0.1:8000 (rota de saúde em /health)
 ```
 
+**Testes:** em `mobile/`, `npm test` (lógica em Node), `npm run test:screens` (telas, Jest) e `npx tsc --noEmit`; em `backend/`, `python -m pytest tests`.
+
 A API está publicada no Render (`render.yaml`), com banco no Supabase. Detalhes de conexão, deploy e organização do código estão na [documentação técnica](#-documentação-técnica), mais abaixo.
 
 ## 🗂 Estrutura do projeto
@@ -85,11 +99,17 @@ backend/        API FastAPI (Python) + SQLite
 mobile/         aplicativo Expo / React Native em TypeScript
 docs/           documentação e diagramas (fluxograma.html)
 render.yaml     deploy do backend no Render
+.github/        workflow keepalive (mantém o servidor e o banco gratuitos acordados)
 ```
+
+O app de computador (Electron) fica em outro repositório: [Ecossitema_LokosdeSI](https://github.com/MuriloRocha-01/Ecossitema_LokosdeSI). Os dois usam esta mesma API.
 
 ## 🧭 Próximos passos
 
 - [ ] Vídeo de demonstração e capturas de tela do aplicativo neste README
+- [ ] Importar lançamentos dos bancos conectados (Pluggy) e transformar as contas deles em contas do app
+- [ ] Editar e apagar itens da agenda no celular
+- [ ] Conferir em aparelho real: atalhos do ícone, avisos de vencimento, widgets e Lottie (exigem APK novo)
 
 ## 📖 Documentação técnica
 
@@ -101,9 +121,10 @@ render.yaml     deploy do backend no Render
 Finanças e agenda pessoais: aplicativo Android (Expo / React Native) e a API FastAPI que o atende.
 
 ```text
-backend/                     API FastAPI (Python) + SQLite
+backend/                     API FastAPI (Python) + SQLite/Postgres
 mobile/                      Aplicativo Expo / React Native em TypeScript
 docs/                        Documentação e diagramas (fluxograma.html)
+.github/workflows/           keepalive do servidor gratuito
 .agents/skills/              Convenções para trabalhar com IA
 render.yaml                  Deploy do backend no Render
 AGENTS.md                    Instruções de entrada para agentes
@@ -151,7 +172,9 @@ O `render.yaml` define um serviço web Python com `rootDir: backend`; os dados f
 2. No Render, crie um **Blueprint** apontando para este repositório e cole a string em `DATABASE_URL` quando pedir.
 3. O app aponta para `https://mobile-lokosdesi-backend.onrender.com` (`DEFAULT_SERVER_URL` em `mobile/src/config/server.ts`). Ao trocar de host, altere essa constante e gere um novo build.
 
-Limites do plano gratuito: o serviço do Render dorme após inatividade (a primeira chamada leva cerca de 50 s) e o projeto do Supabase é pausado após 7 dias sem uso (dá para reativar no painel, sem perder dados). Anexos de notas e imagens de projetos ficam em disco temporário e somem a cada reinício.
+Limites do plano gratuito: o serviço do Render dorme após ~15 min de inatividade (a primeira chamada leva cerca de 50 s) e o projeto do Supabase é pausado após 7 dias sem uso (dá para reativar no painel, sem perder dados). O app guarda a última resposta de cada tela no aparelho para abrir sem esperar, e o workflow `.github/workflows/keepalive.yml` chama o servidor periodicamente. Notas e projetos não têm mais anexos: as únicas coisas guardadas em arquivo são as atualizações do app (só a última versão, no Supabase Storage).
+
+Variáveis do servidor (todas no painel do Render, nunca no código): `DATABASE_URL`, `JWT_SECRET`, `SECRETS_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `STORAGE_BUCKET`, `CORS_ORIGINS` (opcional, para a prévia web) e, para os bancos conectados, `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` e `PLUGGY_WEBHOOK_SECRET`. A lista completa está no [README do backend](backend/README.md).
 
 ### Organização
 

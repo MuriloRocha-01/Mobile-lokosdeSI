@@ -11,12 +11,32 @@ app/
   models.py        Tabelas
   schemas.py       Contratos de entrada e saída
   auth.py          JWT, hash de senha e sessões renováveis
-  routers/         Rotas por área: finance, planning, agenda, notes, projects, auth, ...
+  routers/         Rotas por área (veja a tabela abaixo)
+  recurrence.py    Geração das ocorrências de gastos e itens de agenda recorrentes
+  secretbox.py     Criptografia (Fernet) dos segredos guardados no banco
+  blobs.py         Armazenamento de arquivos (Supabase Storage, volume ou memória)
 tests/             Testes com banco temporário
 run.py             Servidor local com reload
 Procfile           Comando de start (Railway/Heroku)
 railway.json       Healthcheck no Railway
 ```
+
+## Rotas por área
+
+| Prefixo | Arquivo em `routers/` | O que faz |
+| --- | --- | --- |
+| `/auth` | `auth_routes.py`, `profile_routes.py` | Cadastro, login, sessão renovável, perfil financeiro e cartões (`/finance/cards`) |
+| `/finance` | `finance_routes.py` | Categorias, lançamentos (com busca `q` e `account_id`), resumos, fluxo de caixa, widget, contas e patrimônio líquido |
+| `/finance/transfers` | `transfers_routes.py` | Transferências entre contas |
+| `/finance/planning` | `planning_routes.py` | Previsão, limites, faturas (inclui pagar fatura), assinaturas e metas |
+| `/agenda` | `agenda_routes.py` | Compromissos, tarefas e rotinas |
+| `/pluggy` | `pluggy_routes.py` | Bancos conectados (Open Finance) |
+| `/updates` | `updates_routes.py` | Atualizações do desktop e do APK (só a última versão) |
+| `/notes`, `/projects`, `/settings/github` | `notes_routes.py`, `projects_routes.py`, `github_routes.py` | Notas, projetos e GitHub (usados pelo desktop) |
+| `/admin` | `admin_routes.py` | Convidados |
+| (voz) | `voice_routes.py` | Lounge: chamadas de voz do desktop |
+
+A documentação interativa fica em `/docs` quando o servidor está rodando.
 
 ## Rodar localmente
 
@@ -37,6 +57,9 @@ python run.py
 | `BLOB_DIR` | Pasta de um volume persistente para os arquivos (alternativa ao Supabase). No Railway não precisa definir: ao anexar um volume ao serviço, ele define `RAILWAY_VOLUME_MOUNT_PATH` e o backend usa a subpasta `blobs` dele. Com `SUPABASE_URL` definida, o Supabase tem prioridade |
 | `STORAGE_BUCKET` | Nome do bucket privado (padrão `lokos-files`). Os arquivos ficam em `updates/` |
 | `CORS_ORIGINS` | Origens extras permitidas no navegador, separadas por vírgula (ex.: `http://localhost:8081`, para testar a versão web do app do celular). Vazio por padrão; só aceita `http(s)://host[:porta]` |
+| `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` | Credenciais da Pluggy (Open Finance). Só neste servidor: o app nunca as recebe. Sem elas, as rotas `/pluggy` respondem 503 ("Conexão bancária não configurada") |
+| `PLUGGY_WEBHOOK_SECRET` | Segredo que vai no endereço do webhook (`/pluggy/webhook/{segredo}`); é a única autenticação dessa rota, porque quem chama é a Pluggy |
+| `PLUGGY_API_URL` | Endereço da API da Pluggy (padrão `https://api.pluggy.ai`) |
 | `SECRETS_KEY` | Chave Fernet dos segredos guardados no banco (token do GitHub). Defina em servidor hospedado |
 | `DATABASE_FILE` | SQLite só para desenvolvimento, quando não há `DATABASE_URL` (padrão: pasta do app no usuário, nunca um HD) |
 | `JWT_SECRET_FILE` | Arquivo onde o segredo gerado é guardado |
@@ -49,7 +72,7 @@ Nunca versione `.env`, segredos ou o arquivo `.db`.
 python -m pytest tests          # ou: python tests/test_mobile.py
 ```
 
-Os testes usam apenas banco temporário.
+Os testes usam apenas banco temporário. Cobrem contas, transferências, cartões e faturas, limites de valor, planejamento e gestão, sessões, armazenamento, erros, saúde e a Pluggy (com a API da Pluggy simulada: nada sai para a rede).
 
 ## Contas financeiras
 
@@ -58,6 +81,15 @@ Cada lançamento pertence a uma conta (`transactions.account_id`). Rotas: `GET/P
 ## Transferências entre contas
 
 `/finance/transfers` (`GET` com `from`, `to`, `account_id`, `limit`; `POST`; `PUT/DELETE /{id}`) move dinheiro de uma conta sua para outra. Fica numa tabela própria (`finance_transfers`), então não entra em receitas, despesas, orçamentos, metas nem gráficos: o saldo de cada conta muda, o saldo geral não. Data futura fica `pending` e só conta quando vence. Contas com transferências não podem ser apagadas, só arquivadas.
+
+## Bancos conectados (Pluggy / Open Finance)
+
+- `POST /pluggy/connect-token` (com login): o servidor autentica na Pluggy com o Client ID e o Secret e devolve ao app só um token temporário para abrir o widget. Aceita um `item_id` opcional para reconectar um banco.
+- `POST /pluggy/connections` registra a conexão feita no widget; `GET /pluggy/connections` lista os bancos e, lidas na hora da Pluggy (não ficam gravadas aqui), as contas de cada um com o saldo; `DELETE /pluggy/connections/{id}` desconecta (e pede à Pluggy para apagar o item).
+- `POST /pluggy/webhook/{segredo}` recebe os avisos da Pluggy, atualiza o estado da conexão e a remove quando o banco apaga o item (`item/deleted`); no log fica só o tipo do evento e o item.
+- Tabela `bank_connections`: guarda só o ID da conexão na Pluggy (`item_id`, único no mundo), o nome e o logotipo do banco, o estado (`UPDATED`, `UPDATING`, `LOGIN_ERROR`...) e a última atualização. **Nunca** senha, token ou dados bancários.
+- Os saldos são só exibidos: as contas da Pluggy ainda não viram contas do app, e os lançamentos dos bancos ainda não são importados como transações.
+- No painel da Pluggy, cadastre o webhook como `https://<seu-servidor>/pluggy/webhook/<PLUGGY_WEBHOOK_SECRET>` depois de publicar (acorde o servidor abrindo `/health`).
 
 ## Cartão, fatura e patrimônio líquido
 
@@ -74,6 +106,9 @@ Os valores ficam em centavos num `INTEGER` de 32 bits, que no Postgres estoura a
 `attachments` e `project_images` (funções removidas) são apagadas na inicialização **somente se estiverem vazias**; com linhas, ficam no banco e o servidor avisa no log.
 
 ## Deploy
+
+> **Plano gratuito:** o serviço do Render dorme após ~15 min sem chamadas e a primeira leva até ~50 s para acordar; o projeto do Supabase pausa após 7 dias sem uso. O workflow `.github/workflows/keepalive.yml` chama `/health/db` periodicamente (acorda o Render e faz uma consulta real no banco). O app mostra a última resposta guardada enquanto o servidor acorda.
+
 
 - **Render + Supabase (gratuito):** use o `render.yaml` da raiz (`rootDir: backend`) e defina `DATABASE_URL` com a connection string do Supabase (use o *Session pooler*). Os dados ficam no Postgres e as atualizações do app no Supabase Storage (bucket privado); nada depende do disco do host e tudo sobrevive a reinícios. Crie o bucket antes (Storage → New bucket → desmarque "Public").
 - **Railway (tudo em um provedor):** `Procfile` e `railway.json` continuam válidos. No painel: (1) crie o serviço apontando para este repositório com a pasta raiz `backend`; (2) adicione o plugin **PostgreSQL** e copie a `DATABASE_URL` dele para as variáveis do serviço (ou use a referência `${{Postgres.DATABASE_URL}}`); (3) anexe um **Volume** ao serviço (qualquer ponto de montagem, ex.: `/data`): as atualizações do app ficam nele, sem precisar de Supabase; (4) defina `JWT_SECRET` e `SECRETS_KEY`. O volume pertence a uma única réplica: não escale o serviço para mais de uma instância, e faça backup do volume.

@@ -1,30 +1,35 @@
 # Lokos de S.I — app de celular (Expo / React Native)
 
 Companion Android do **Lokos de S.I**. Usa a **mesma conta e o mesmo servidor** do app desktop: tudo o que você lança no
-celular aparece no PC e vice-versa (nada fica só no aparelho).
+celular aparece no PC e vice-versa (nada fica só no aparelho). O servidor é a API FastAPI da pasta `backend/`, hospedada no
+Render (banco Postgres no Supabase).
 
 - Expo SDK 57 · React Native 0.86 · TypeScript
-- Versão atual: **1.2.0** (`versionCode` 3)
+- Versão atual: **1.6.0** (`versionCode` 9)
 - O calendário é feito em JS puro (sem biblioteca nativa de datas), para não depender de módulos nativos.
-
-## Funcionalidades
-
-### Design
-- Temas claro e escuro: escolha em **Conta → Aparência**. A troca é imediata e a preferência fica salva neste aparelho, inclusive após sair da conta. O claro é o padrão.
-- Tema escuro inspirado na referência financeira: preto, grafite, ações brancas e cartões iridescentes de saldo/valor.
-- Paletas e estilos compartilhados ficam em `src/config/theme.ts`; `src/hooks/useTheme.tsx` fornece cores reativas e persistência da preferência.
-- Finanças tem atalho para a conta no avatar; telas vazias orientam o próximo passo.
-- Login permite mostrar/ocultar a senha.
-- Ícone do aplicativo e favicon web usam as imagens fornecidas em `favicon.zip` na raiz.
-- Alterações no ícone e na configuração nativa exigem gerar e instalar um novo build para aparecer no celular.
+- Animações com a API `Animated` do React Native (sem Reanimated) e `react-native-svg`; Lottie só onde há arquivo gratuito.
 
 O app tem 4 abas: **Finanças · Extrato · Agenda · Conta**.
 
+## Funcionalidades
+
+### Design e animações
+- Temas claro e escuro: escolha em **Conta → Aparência**. A troca é imediata e a preferência fica salva neste aparelho, inclusive após sair da conta. O claro é o padrão.
+- Paletas e estilos compartilhados ficam em `src/config/theme.ts`; `src/hooks/useTheme.tsx` fornece cores reativas e persistência da preferência. A chave `accent` do tema colore o fundo animado do login.
+- **Login:** fundo animado (manchas de cor, três camadas de ondas e partículas, no estilo do "header" do Finisher) e um carrossel de destaques (estilo Swiper) em `src/components/AuroraHeader.tsx` e `Carousel.tsx`. O título fica fixo, sem animação de letras.
+- **Números animados:** saldo, receitas e despesas "contam" até o valor novo (`AnimatedNumber`). A saudação do início usa o efeito de letras (`AnimatedLetters`, inspirado no Moving Letters 6).
+- **Lottie** (gratuito, licença Lottie Simple): check animado ao salvar um lançamento e ilustração da lista vazia. Os arquivos ficam em `src/assets/lottie/`.
+- **Transições** de entrada entre abas e telas (`ScreenTransition`).
+- Tudo que é decorativo respeita **"reduzir movimento"** do sistema (`src/hooks/useReducedMotion.ts`).
+- Ícone do aplicativo e favicon web usam as imagens fornecidas em `favicon.zip` na raiz.
+- Alterações no ícone e na configuração nativa exigem gerar e instalar um novo build para aparecer no celular.
+
 ### Login e conta
-- Pede apenas **e-mail** e **senha**. O endereço `https://backend-production-5c98b.up.railway.app` já está definido em `src/config/server.ts`.
-- Tokens antigos vinculados a outro servidor não são enviados ao Railway; nesse caso é necessário entrar novamente.
-- A sessão fica no cofre do sistema (`expo-secure-store`); nas próximas vezes entra sozinho.
-- Aba **Conta**: dados do usuário, sair, e configuração dos lembretes da agenda.
+- Pede apenas **e-mail** e **senha**. O servidor é fixo: `https://mobile-lokosdesi-backend.onrender.com` (`DEFAULT_SERVER_URL` em `src/config/server.ts`). Ao trocar de servidor, altere essa constante e gere um novo build.
+- Sessões guardadas com outro servidor não são restauradas; nesse caso é necessário entrar novamente.
+- A sessão fica no cofre do sistema (`expo-secure-store`); nas próximas vezes entra sozinho (veja "Sessão persistente no celular", mais abaixo).
+- Aba **Conta**: dados do usuário, **Minhas contas**, **Bancos conectados**, importação/automação bancária, lembretes, widgets, aparência e sair.
+- **Servidor dormindo:** o plano gratuito do Render dorme após ~15 min sem uso e a primeira chamada leva até ~50 s. O app chama `/health` ao abrir (`warmUp`) e guarda a última resposta de cada tela no aparelho (`src/services/cache.ts`): ele abre mostrando o que já sabia e atualiza por trás. O cache é do usuário logado e é apagado ao sair.
 
 ### Importação de extratos e notificações bancárias
 
@@ -42,80 +47,108 @@ O app tem 4 abas: **Finanças · Extrato · Agenda · Conta**.
 Referências: [Expo DocumentPicker](https://docs.expo.dev/versions/v57.0.0/sdk/document-picker/), [Expo FileSystem](https://docs.expo.dev/versions/v57.0.0/sdk/filesystem/), [Tasker HTTP Request](https://tasker.joaoapps.com/userguide/en/help/ah_http_request.html), [Tasker JavaScript](https://tasker.joaoapps.com/userguide/en/javascript.html).
 
 ### Finanças
-- Três cartões **clicáveis**: **Saldo atual**, **Receitas** e **Despesas** do mês.
+- Três cartões **clicáveis** num carrossel: **Saldo atual**, **Receitas** e **Despesas** do mês.
   - **Saldo atual** abre a tela de detalhes: resumo do mês, comparação com o mês anterior (variação %),
     "sobrou/faltou no mês", % guardado, nº de transações e despesas por categoria com barra. Tem seletor ‹ › de mês.
   - **Receitas** / **Despesas** abrem o **Extrato** já filtrado pelo tipo, no mês atual.
-- **Últimas transações** (15) com link **Ver tudo** para o Extrato.
-  - Toque na linha → **editar**. Segurar → **apagar** (com confirmação).
+- **Patrimônio líquido** (`NetWorthCard`): saldo das contas menos as compras no crédito ainda pendentes.
+- **Últimas transações** com link **Ver tudo** para o Extrato.
+  - Toque na linha abre os detalhes. **Deslizar para a direita** marca como paga/recebida (ou volta para pendente); **para a esquerda** apaga, com confirmação. As ações também existem como ações de acessibilidade.
   - Transações de gasto fixo mostram um ícone de "repetir".
 - Botão **+** (FAB) para lançar uma nova transação.
 
 ### Extrato (transações por período)
-- Filtro por tipo: **Tudo / Receitas / Despesas**.
+- Filtro por tipo: **Tudo / Receitas / Despesas** e por situação (pendentes ou pagas).
 - Períodos prontos: **Este mês · Mês passado · 30 dias · Este ano**, ou **Escolher período** com calendário
   (intervalo de até **366 dias**).
-- Cartão de totais do período (receitas, despesas e saldo) e contagem de transações.
-- Lista paginada (50 por vez), puxar para atualizar. Toque edita, segurar apaga.
+- **Busca por texto** (descrição e categoria, sem diferenciar acento ou maiúscula): ao buscar, o app carrega as demais páginas do período.
+- Cartão de totais do período (receitas, despesas e saldo) e contagem de transações, com números animados.
+- Lista agrupada por dia e paginada (50 por vez), puxar para atualizar. Mostra também as **transferências** entre contas, sem contá-las como receita ou despesa (toque edita; segurar desfaz). Deslizar a linha das transações tem as mesmas ações do início.
 - O filtro escolhido é mantido enquanto você edita uma transação e volta.
 
 ### Lançar / editar transação
 - **Despesa** ou **Receita**.
-- **Valor** com o teclado numérico padrão do celular (`decimal-pad`). Aceita `12,50`, `12.50` e `1.234,56`;
-  mostra a prévia em reais embaixo.
-- **Motivo** (categoria) em chips com emoji. Chip **＋ Nova** cria uma categoria; **segurar** uma categoria sua
-  abre editar/apagar. Categorias padrão do sistema não podem ser apagadas.
+- **Lançamento rápido por texto ou ditado:** escreva "almoço 32 pix ontem" e o app preenche valor, tipo, motivo, forma de pagamento e dia (`src/utils/quickEntry.ts`, função pura testada). O que não for entendido fica para você completar.
+- **Valor** num **teclado numérico próprio** (`AmountKeypad`): o teclado do sistema não abre para o valor. Aceita `12,50` e mostra a prévia em reais embaixo.
+- **Motivo** (categoria) em chips com emoji, com a fileira **Recentes** (as últimas 5 usadas por tipo, guardadas no aparelho). Chip **＋ Nova** cria uma categoria; **segurar** uma categoria sua abre editar/apagar. Categorias padrão do sistema não podem ser apagadas.
   - Categoria nova: nome, emoji (36 sugestões ou qualquer emoji do teclado) e uma de 8 cores, com prévia.
-- **Data**: Hoje / Ontem / calendário.
-- **Descrição** opcional.
+- **Conta:** o seletor aparece quando há mais de uma conta ativa; sem escolha, vale a conta padrão.
+- **Data**: Hoje / Ontem / calendário. **Descrição** opcional.
 - **Gasto fixo — repetir**: **Todo mês** ou **Todo ano**, **sem fim** ou **até uma data** (calendário).
   - O servidor cria as ocorrências vencidas automaticamente quando você abre Finanças/Extrato.
   - A transação **original** pode ter a repetição editada; as **ocorrências geradas** são transações comuns
     (editar valor/descrição/data é livre, mas não dá para mudar a repetição delas).
   - Apagar a original **mantém** as ocorrências já geradas.
+- Ao salvar, um check animado confirma e a tela volta sozinha.
+
+### Contas, transferências e cartões
+- **Conta → Minhas contas:** várias contas (corrente, poupança, dinheiro, carteira, investimento), com saldo inicial, conta padrão e arquivamento. O saldo geral é a soma dos saldos iniciais com os lançamentos realizados.
+- **Transferência** entre contas (`TransferFormModal`): muda o saldo de cada conta, mas não o saldo geral nem as receitas/despesas.
+- **Cartões** podem ser ligados à conta que paga a fatura; **Pagar fatura** (`InvoicePayModal`) baixa de uma vez as compras pendentes daquela fatura.
+- Valores têm um teto de **R$ 20.000.000** (`src/utils/limits.ts`, espelho do servidor).
+
+### Bancos conectados (Open Finance via Pluggy)
+- **Conta → Bancos conectados** abre o widget Pluggy Connect (`react-native-webview`). A senha do banco nunca passa pelo app nem pelo servidor: quem autentica é o próprio banco, dentro do widget. O app recebe do servidor só um token temporário.
+- O servidor guarda apenas o ID da conexão e o estado dela (`/pluggy/...`, veja o README do backend). A tela lista cada banco com as contas e os saldos, lidos da Pluggy na hora.
+- Em `src/config/pluggy.ts`, `PLUGGY_INCLUDE_SANDBOX = true` liga os bancos de teste da Pluggy; troque para `false` quando houver banco real liberado.
+- Exige o servidor com `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` e `PLUGGY_WEBHOOK_SECRET`, e um APK novo (módulo nativo).
+- Por enquanto os saldos são só exibidos: as contas dos bancos ainda não viram contas do app e os lançamentos não são importados.
+
+### Planejamento
+- **Previsão** de seis meses, limites por categoria, faturas de crédito, contas, assinaturas e metas (veja "Planejamento financeiro", mais abaixo).
+- **"E se eu gastasse diferente?"**: um controle de −50% a +50% nas saídas refaz o saldo projetado. É só simulação e não grava nada (`src/utils/whatIf.ts`).
 
 ### Agenda
-- Próximos **14 dias**: compromissos, tarefas e **rotinas** (todo dia, dias úteis, dias da semana escolhidos, todo mês).
-- **+** cria um item com dia, hora, repetição e aviso; o círculo marca como feito (numa rotina, só aquele dia).
+- **Calendário do mês** com os **feriados do Brasil** (nacionais, facultativos e comemorativos), calculados no aparelho, sem internet e para qualquer ano; não inclui feriados estaduais nem municipais. Dá para ocultar os feriados. Os dias com itens ficam marcados e tocar num dia abre a lista dele.
+- Compromissos, tarefas e **rotinas** (todo dia, dias úteis, dias da semana escolhidos, todo mês).
+- **Adicionar** abre uma tela com linhas e caixas de escolha para dia, hora, repetição e aviso; o círculo marca como feito (numa rotina, só aquele dia).
 - **Lembretes** são notificações agendadas no próprio celular (`expo-notifications`): chegam mesmo com o PC desligado.
   O app agenda os próximos avisos (até 200 no Android, 60 no iOS) ao abrir, ao voltar para a tela e após qualquer mudança.
   - Mudanças feitas no desktop só chegam ao celular quando o app for aberto de novo.
   - Em **Conta → Lembretes da agenda** dá para ligar/desligar, sincronizar na hora e enviar um aviso de teste.
   - Android 13+ pede permissão de notificações na primeira vez.
+- **Avisos de vencimento:** o app avisa na véspera (9h, "vence amanhã") e no dia (8h, "vence hoje") das contas a pagar: despesas pendentes, gastos fixos mensais/anuais e faturas de cartão, numa janela de 45 dias (`src/services/reminders/bills.ts`). Entram no mesmo interruptor dos lembretes.
 - **Limites atuais:** no celular ainda não dá para editar/apagar itens da agenda nem definir data final de rotina.
+
+### Atalhos e widgets (Android)
+- Segurar o ícone do app mostra **+ Despesa** e **+ Receita** (`expo-quick-actions`); eles abrem o cadastro direto.
+- Os widgets (veja "Widgets Android", mais abaixo) mostram também **Próximas contas**, com o tempo que falta ("em 6 dias", "amanhã").
 
 ## API usada
 
-O app só fala com o servidor FastAPI (autenticação por Bearer token).
+O app só fala com o servidor FastAPI (autenticação por Bearer token). Contratos em `src/services/api.ts`.
 
 | Área | Rotas |
 | --- | --- |
-| Auth | `POST /auth/login`, `GET /auth/me` |
+| Auth | `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me` |
 | Categorias | `GET/POST /finance/categories`, `PUT/DELETE /finance/categories/{id}` |
-| Transações | `GET /finance/transactions?from&to&type&limit&offset`, `POST /finance/transactions`, `PUT/DELETE /finance/transactions/{id}` |
-| Resumos | `GET /finance/summary?month=AAAA-MM`, `GET /finance/cashflow?start&end` (máx. 366 dias) |
-| Agenda | `GET/POST /agenda` e rotas de conclusão de item |
+| Transações | `GET /finance/transactions?from&to&type&q&account_id&limit&offset`, `POST /finance/transactions`, `PUT/DELETE /finance/transactions/{id}` |
+| Contas | `GET/POST /finance/accounts`, `PUT/DELETE /finance/accounts/{id}`, `GET /finance/net-worth` |
+| Transferências | `GET/POST /finance/transfers`, `PUT/DELETE /finance/transfers/{id}` |
+| Cartões | `GET/POST /finance/cards`, `PUT /finance/cards/{id}`, `PUT /finance/planning/cards/{id}`, `POST /finance/planning/cards/{id}/pay-invoice` |
+| Resumos | `GET /finance/summary?month=AAAA-MM`, `GET /finance/cashflow?start&end` (máx. 366 dias), `GET /finance/widget` |
+| Planejamento | `/finance/planning/...` (previsão, limites, faturas, assinaturas, metas) |
+| Agenda | `GET/POST /agenda`, `GET /agenda/overdue`, rotas de conclusão de item e ocorrência |
+| Bancos | `POST /pluggy/connect-token`, `GET/POST /pluggy/connections`, `DELETE /pluggy/connections/{id}` |
+| Atualizações | `GET /updates/mobile/manifest` |
 
 ## Rodar em desenvolvimento
 
 Execute os comandos desta seção dentro de `mobile/` (a partir da raiz: `cd mobile`).
 
 ```bash
-npm install
+npm ci
 npm start          # abre o Expo; leia o QR code com o Expo Go (ou use um dev build)
 ```
 
 - `npm run android` — emulador/celular Android conectado.
-- `npm run web` — prévia no navegador (só para ver layout; notificações não existem na web, e `Alert` não funciona
-  na web — por isso existe `src/utils/confirm.ts`, que usa `window.confirm` como alternativa).
+- `npm run web` — prévia no navegador (só para ver layout; notificações, widgets, atalhos e Lottie nativo não existem na web, e `Alert` não funciona
+  na web — por isso existe `src/utils/confirm.ts`, que usa `window.confirm` como alternativa). Para a prévia web chamar o servidor de produção, ele precisa ter a origem em `CORS_ORIGINS` (ex.: `http://localhost:8081`).
 - `npx tsc --noEmit` — conferir tipos.
-
-## Conectar ao servidor
-
-Informe o endereço do backend na tela de login, por exemplo `https://seu-backend.exemplo.app`.
-
-- Use **HTTPS** sempre que possível (a senha trafega no login). Em builds de produção do Android, `http://` puro é bloqueado.
-- Em rede local (só em casa) dá para usar `http://IP-do-PC:8000`, desde que o servidor escute na rede e o firewall permita.
+- `npm test` — testes de lógica pura em Node (`tests/*.cjs`: finance, planning, session, widgets, confirmation, quickEntry, search, whatif, bills, agendaCalendar, agendaForm, holidays, bankConnections, statementTransfers).
+- `npm run test:screens` — testes de tela com Jest (`tests/screens/`: contas, agenda, formulário Adicionar, transferência, pagamento de fatura).
+- `npm run check:import` — verificação sem rede do importador e do script do Tasker.
+- `npx expo export --platform web` — conferir que imports e assets compilam.
 
 ## Gerar o APK
 
@@ -129,66 +162,58 @@ npx eas-cli build --profile preview --platform android
 - Sem git disponível: `EAS_NO_VCS=1 npx eas-cli build --profile preview --platform android`.
 - **Atualizar o app:** instale o APK novo por cima do antigo. Antes, aumente `expo.version` e `android.versionCode`
   no `app.json` (o `eas.json` usa a versão local).
+- **Precisam de APK novo** (módulos nativos): Lottie (`lottie-react-native`), atalhos do ícone (`expo-quick-actions`), Pluggy Connect (`react-native-webview`), widgets e notificações.
+- O `package-lock.json` precisa estar gerado com npm 10, por causa do `npm ci` do EAS Build.
 - Os APKs gerados **não** vão para o repositório (estão no `.gitignore`).
 
 ## Estrutura
 
 ```
-App.tsx                         componente raiz e providers
-src/routes/AppRoutes.tsx         abas, overlays e botão voltar
-src/services/api.ts                      cliente da API
-src/hooks/useAuth.tsx                    sessão: servidor + token
-src/@types/api.ts                    tipos da API
-src/utils/format.ts                   formatação de moeda, datas e %
-src/utils/calendarUtils.ts            lógica pura do calendário, períodos do Extrato e leitura de valores
-src/utils/categoryIcons.ts            ícones de categoria (chaves antigas + emoji)
-src/utils/confirm.ts                  confirmação de ações destrutivas (celular e web)
-src/utils/transactionActions.ts       confirmar/apagar transação
-src/services/reminders/                  lembretes agendados (expo-notifications)
-src/screens/                    FinanceScreen, ExtratoScreen, BalanceDetailsScreen, NewTransactionScreen, AgendaScreen...
-src/components/                 CalendarPicker, DateSheet, CategoryBadge, CategoryFormModal, NoticeBanner, TransactionRow...
+App.tsx                          componente raiz e providers
+src/routes/AppRoutes.tsx         abas, overlays, transições, atalhos e botão voltar
+src/services/api.ts              cliente da API
+src/services/cache.ts            cache local da última resposta de cada tela
+src/services/reminders/          lembretes da agenda e avisos de vencimento (expo-notifications)
+src/services/widgets/            widgets Android
+src/hooks/useAuth.tsx            sessão: servidor + token
+src/hooks/useTheme.tsx           tema claro/escuro
+src/hooks/useReducedMotion.ts    respeita "reduzir movimento"
+src/@types/api.ts                tipos da API
+src/config/                      server.ts (endereço), theme.ts, pluggy.ts
+src/utils/                       format, calendarUtils, holidays, agendaCalendar, quickEntry, searchTransactions, whatIf,
+                                 accounts, limits, installments, transactionActions, confirm, ...
+src/screens/                     Finance, Extrato, Agenda, Account, Accounts, BankConnections, Planning, NewTransaction, ...
+src/components/                  AuroraHeader, Carousel, AmountKeypad, SwipeableRow, AnimatedNumber, LottieAnimation,
+                                 CalendarPicker, MonthCalendar, TransferFormModal, PluggyConnectModal, ...
+src/assets/lottie/               animações Lottie gratuitas
+tests/                           testes Node (*.cjs) e de tela (screens/)
 ```
 
 ## Decisões de projeto
 
 - **Calendário em JS puro:** evita incompatibilidade de biblioteca nativa com Expo 57 / RN 0.86.
-- **Sem `KeyboardAvoidingView`** no formulário: tela rolável com o botão Salvar no fim, funciona com ou sem edge-to-edge.
+- **Sem `KeyboardAvoidingView`** no formulário de lançamento: tela rolável com o botão Salvar no fim, funciona com ou sem edge-to-edge.
 - **Gasto fixo = transações reais** geradas pelo servidor (não uma regra virtual), então aparecem em todos os relatórios.
 - **Filtro do Extrato no `Main` em `src/routes/AppRoutes.tsx`:** as telas de edição desmontam as abas, então o estado fica acima delas.
+- **Lógica em funções puras** (`quickEntry`, `whatIf`, `bills`, `holidays`, `searchTransactions`) testadas em Node, sem React Native.
+- **Animação com `Animated` + SVG**, sem Reanimated, para rodar igual no app e na web.
 
 ## Ainda não verificado em aparelho real
 
-Testado em tipos, lógica pura e prévia web, mas conferir no celular: botão Salvar visível com o teclado aberto,
-emoji sem corte nos chips, botão voltar do Android fechando o calendário e os alertas de confirmação de exclusão.
+Testado em tipos, lógica pura, testes de tela e prévia web, mas conferir no celular: botão Salvar visível com o teclado aberto,
+emoji sem corte nos chips, botão voltar do Android fechando o calendário, alertas de confirmação de exclusão, gesto de deslizar nas linhas,
+atalhos do ícone, avisos de vencimento, widget "Próximas contas", Lottie e o Pluggy Connect.
 
 ## Ideias pausadas
 
 - **Fechar o mês:** fechar o período e calcular o resultado do dia em que começou a anotar até o fechamento.
 - **Investimentos:** registrar quanto está guardado (ex.: CDI, bolsa) e acompanhar o % de rendimento.
 - Editar/apagar itens da agenda e data final de rotina no celular.
+- Importar lançamentos dos bancos conectados (Pluggy) e transformar as contas deles em contas do app.
 
 ---
 
 # Histórico de funcionalidades e operação
-
-## Decisões de projeto
-
-- **Calendário em JS puro:** evita incompatibilidade de biblioteca nativa com Expo 57 / RN 0.86.
-- **Sem `KeyboardAvoidingView`** no formulário: tela rolável com o botão Salvar no fim, funciona com ou sem edge-to-edge.
-- **Gasto fixo = transações reais** geradas pelo servidor (não uma regra virtual), então aparecem em todos os relatórios.
-- **Filtro do Extrato no `Main`:** as telas de edição desmontam as abas, então o estado fica acima delas.
-
-## Ainda não verificado em aparelho real
-
-Testado em tipos, lógica pura e prévia web, mas conferir no celular: botão Salvar visível com o teclado aberto,
-emoji sem corte nos chips, botão voltar do Android fechando o calendário e os alertas de confirmação de exclusão.
-
-## Ideias pausadas
-
-- **Fechar o mês:** fechar o período e calcular o resultado do dia em que começou a anotar até o fechamento.
-- **Investimentos:** registrar quanto está guardado (ex.: CDI, bolsa) e acompanhar o % de rendimento.
-- Editar/apagar itens da agenda e data final de rotina no celular.
-
 
 ## Perfil, cartões e ciclos
 
