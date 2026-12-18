@@ -1,6 +1,11 @@
-# Mantém o banco do Supabase (plano gratuito) ativo: ele pausa o projeto depois de 7 dias sem uso.
-# A cada 3 dias chama /health/db no servidor, que faz uma consulta de verdade no banco (e acorda o
-# Render, que dorme quando fica parado). Não usa segredos.
+# Mantém o servidor e o banco gratuitos acordados: o Render dorme depois de ~15 min sem chamadas e o
+# Supabase pausa o projeto depois de 7 dias sem uso. A cada 10 minutos chama /health/db, que faz uma
+# consulta de verdade no banco. Não usa segredos.
+#
+# O GitHub não garante o horário exato dos agendamentos (podem atrasar alguns minutos em horário de pico),
+# então de vez em quando o servidor ainda pode dormir. O app guarda a última resposta de cada tela para isso.
+# Repositório público: o Actions não tem limite de minutos. Se virar privado, são só 2.000 min/mês grátis:
+# aumente o intervalo (ex.: "*/14") ou use um serviço externo (cron-job.org).
 #
 # Se o servidor mudar de endereço, crie a variável de repositório KEEPALIVE_URL (Settings -> Secrets and
 # variables -> Actions -> Variables) com o endereço novo, sem barra no final.
@@ -11,10 +16,15 @@ name: keepalive
 
 on:
   schedule:
-    - cron: "17 11 */3 * *"
+    - cron: "*/10 * * * *"
   workflow_dispatch:
 
 permissions: {}
+
+# Uma chamada por vez: se uma demorar (servidor acordando), a seguinte espera em vez de empilhar.
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
 
 jobs:
   ping:
